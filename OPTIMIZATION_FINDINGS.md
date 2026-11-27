@@ -90,7 +90,33 @@ PEXT-per-file (C) could be improved with a 2^11 kindergarten lookup table
 instead of its branchy inner loop, but the 11-file loop caps it regardless.
 
 ### Exp2 — make/unmake: copy-make (96 B) vs delta-undo
-_status: pending_
+_status: done. bench/makeunmake.c (150 real black moves, unmake validated exact
+vs copy-make: 0 mismatches)._
+
+| strategy | cyc per make+capture |
+|---|---:|
+| **CM** copy-make (96 B copy, current) | **36** |
+| MU make/unmake (delta restore) | 43 |
+
+Both run the *identical* apply+capture; the delta is 96 B copy (CM) vs undo
+record restore (MU). Stable ±3%.
+
+**Finding: copy-make is correct here — make/unmake would be a ~20% regression.**
+Reasons:
+- At 96 B the board copy is a handful of SIMD moves (~a dozen cycles), and it is
+  dwarfed by the apply+capture work (~30 cyc, dominated by the shield-wall
+  scan that runs even when nothing is captured — only 2/150 moves capture).
+- Copy-make keeps sibling iterations **independent** (each derives from the
+  parent), so the core overlaps them; make/unmake forces a **serial** restore
+  chain (each node must fully restore before the next), starving ILP.
+- The undo itself (reverse move + OR captures back + rotate captured bits into
+  `white_r`) costs *more* than the copy it was meant to avoid.
+
+**Do not adopt make/unmake.** Instead this points at the board *size*: copy-make
+cost scales with the board, so the real lever is shrinking `board` — e.g.
+dropping the three `_r` layers (96 B → 48 B) would make copy-make strictly
+cheaper. That is Exp3, and it is where the rotated-layer question actually bites
+(Exp1 showed `_r` buys fast file-gen; Exp2+Exp3 price what it costs).
 
 ### Exp3 — board layout: rotated layers vs PEXT file-gather; memory footprint
 _status: pending_
