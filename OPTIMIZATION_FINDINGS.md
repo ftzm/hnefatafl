@@ -119,7 +119,39 @@ cheaper. That is Exp3, and it is where the rotated-layer question actually bites
 (Exp1 showed `_r` buys fast file-gen; Exp2+Exp3 price what it costs).
 
 ### Exp3 — board layout: rotated layers vs PEXT file-gather; memory footprint
-_status: pending_
+_status: done. bench/boardlayout.c + synthesis of Exp1/Exp2._
+
+**The rotated `_r` layers exist only for files.** Ranks are contiguous on the
+non-rotated board and already use the fast subtraction path there. So dropping
+`_r` means: files must use Kogge-Stone (or on-demand gather); everything else is
+unchanged.
+
+**Per-node ledger (measured):**
+
+| item | with `_r` (current) | without `_r` | delta |
+|---|---|---|---|
+| file-move generation (Exp1) | 5 cyc (rotated) | 15 cyc (Kogge-Stone) | **+10 cyc cost** |
+| `_r` bit-maintenance per make (Exp3) | 0.54 cyc | 0 | −0.5 cyc saved |
+| `occ_r` recompute per node | ~1 cyc | 0 | −1 cyc saved |
+| capture `white_r` update | few cyc, rare (2/150 moves) | 0 | ~0 saved |
+| board copy (Exp2) | copy-dominated by apply+capture; marginal | smaller | small |
+
+(The standalone 96 B-vs-48 B copy microbench is unreliable — real copy-make cost
+is Exp2's 36 cyc, where the copy is a small part. The clean number here is the
+**0.54 cyc** `_r` maintenance.)
+
+**Verdict: keep the rotated layers.** They buy ~10 cyc/node of faster file
+generation for ~1.5 cyc/node of maintenance — a ~7:1 win, paid at every node.
+My earlier "it might be a wash" hypothesis was **wrong**: I had estimated `_r`
+maintenance at 3–5 cyc; measured it is 0.5 cyc. Dropping `_r` is a **net speed
+regression** here, on top of being the full `move.c` rewrite CLAUDE.md warns of.
+
+**When it could flip** (documented, not recommended tonight): a target where
+PEXT is microcoded (AMD Zen≤2) *and* the search is cache-bound at depth, so the
+48 B board's smaller footprint (search stack, PV board tables `MAX_DEPTH²`,
+TT-adjacent state all halve) matters more than the +10 cyc/node. Kogge-Stone
+also removes the file path's PEXT dependence entirely. This is a
+portability/memory play, not a speed play, and it is the user's call.
 
 ### Exp4 — layer logical ops: scalar 2×u64 vs `__m128i`
 _status: pending_
