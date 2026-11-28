@@ -853,6 +853,14 @@ TEST test_capture_destinations_match_reference(void) {
     ASSERT(LAYERS_EQUAL(
         board_bits(white_capture_destinations_r(&b)),
         rotate_layer_right(white_expected)));
+    // The search derives the rotated layers by rotation rather than
+    // recomputation, which relies on the two orientations agreeing.
+    ASSERT(LAYERS_EQUAL(
+        rotate_capture_destinations(black_capture_destinations(&b)),
+        rotate_layer_right(black_expected)));
+    ASSERT(LAYERS_EQUAL(
+        rotate_capture_destinations(white_capture_destinations(&b)),
+        rotate_layer_right(white_expected)));
   }
   PASS();
 }

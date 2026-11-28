@@ -1,6 +1,8 @@
 #pragma once
 
+#include "layer.h"
 #include "types.h"
+#include <x86intrin.h>
 
 extern const layer foe_masks[120];
 extern const layer foe_masks_r[120];
@@ -17,6 +19,18 @@ layer black_capture_destinations(const board *b);
 layer white_capture_destinations(const board *b);
 layer black_capture_destinations_r(const board *b);
 layer white_capture_destinations_r(const board *b);
+
+/* Rotated form of a capture-destination layer. The destination squares do not
+ * depend on orientation, so this equals the *_capture_destinations_r result
+ * for the same board; rotating the few set bits is cheaper than recomputing.
+ * Bits above square 120 (left by the capture shifts) are not squares and are
+ * dropped. */
+static inline layer rotate_capture_destinations(layer dests) {
+  dests._[1] &= ((u64)1 << (121 - 64)) - 1;
+  layer out = EMPTY_LAYER;
+  MAP_INDICES(dests, SET_INDEX(out, rotate_right[i]));
+  return out;
+}
 
 u8 apply_captures_niave(
     const layer friends,

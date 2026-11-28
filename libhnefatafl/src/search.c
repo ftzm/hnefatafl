@@ -868,7 +868,7 @@ i32 quiesce_black(
   {
     // generate capture moves for pawns
     layer capture_dests = black_capture_destinations(&b);
-    layer capture_dests_r = black_capture_destinations_r(&b);
+    layer capture_dests_r = rotate_capture_destinations(capture_dests);
 
     if (!layers_generated) {
       layers = generate_black_move_layers(&b);
@@ -1223,7 +1223,7 @@ i32 quiesce_white(
   // TODO: remove throne from dests before finding pawn captures
   // actually maybe not necessary, it's covered by the blockers in moves_to
   layer capture_dests = white_capture_destinations(&b);
-  layer capture_dests_r = white_capture_destinations_r(&b);
+  layer capture_dests_r = rotate_capture_destinations(capture_dests);
 
   // ---------------------------------------------------------------------------
   // king capture moves
@@ -2089,7 +2089,7 @@ i32 search_black(
 
   // generate capture moves for pawns
   layer capture_dests = black_capture_destinations(&b);
-  layer capture_dests_r = black_capture_destinations_r(&b);
+  layer capture_dests_r = rotate_capture_destinations(capture_dests);
   move_layers capture_layers = layers;
   mask_move_layers(capture_dests, capture_dests_r, &capture_layers);
 
@@ -2562,7 +2562,7 @@ i32 search_white(
 
   // generate capture moves for pawns
   layer capture_dests = white_capture_destinations(&b);
-  layer capture_dests_r = white_capture_destinations_r(&b);
+  layer capture_dests_r = rotate_capture_destinations(capture_dests);
 
   if (NOT_EMPTY(capture_dests)) {
     move_layers capture_layers = layers;
