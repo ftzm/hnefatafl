@@ -55,11 +55,6 @@ int simple_set_contains(simple_set *set, u64 value) {
 
 void simple_set_clear(simple_set *set) { set->count = 0; }
 
-// From fastrange.h - needed for position_set_contains
-static inline u64 fastrange64(u64 word, u64 p) {
-  return (u64)(((__uint128_t)word * (__uint128_t)p) >> 64);
-}
-
 // Helper function to test membership in position_set without modifying it
 int position_set_contains(position_set *set, u64 value) {
   u64 index = fastrange64(value, set->size);
