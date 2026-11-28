@@ -215,7 +215,16 @@ Verified exhaustively identical (`bench/kingcap_equiv.c`, 3872 configs, 0
 mismatch). Pointed `black_victory` at `king_captured` → **~13% faster** on that
 per-node check, fully portable, one line. Suite green (233/233).
 
-_Still to do in Exp5: capture *application* (apply_captures / shield wall)._
+**Capture application: already well-optimized, no safe win.** `shield_wall_black`
+is a `switch(pos)` that returns `EMPTY_LAYER` immediately for every interior
+square — directional shield-wall work only runs for the ~36 edge-adjacent
+squares where a wall can physically form. The bench's ~13 cyc/call is those edge
+cases; a real interior move costs just a jump-table hop. The regular capture
+(`apply_captures_niave_z`) uses the precomputed `foe_masks`/`ally_masks`. Given
+the correctness-criticality of capture rules and that the common path is already
+near-free, I did not modify this path. (A micro-idea for the user: the `switch`
+could be a 121-entry function-pointer table, but that trades a predictable
+jump-table for an indirect call — likely a wash and less safe. Not pursued.)
 
 ### Exp6 — move extraction (bit iteration)
 _status: pending_
