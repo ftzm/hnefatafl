@@ -283,7 +283,30 @@ Together: **~11% faster fixed-depth search**, identical node counts.
   near-zero for interior moves. (Exp5)
 - **Move extraction already optimal** — author pre-tuned; confirmed. (Exp6)
 
+### Exp7 (bonus) — link-time optimization
+
+The build has **no `-flto`** — which is *why* `board_occ` wasn't inlining
+cross-TU in the first place. Whole-program LTO builds of the search, interleaved
+vs no-LTO (both already carrying the board_occ fix), ratios no-LTO/LTO over 5
+runs: 1.11, 1.08, 1.10, 0.97, 1.18 → **mean ≈ 1.09, ~8–9% faster**, from LTO
+auto-inlining the remaining cross-TU hot functions (score updates, victory
+checks, move-gen helpers). Zero source change.
+
+**Why not committed:** `CFLAGS` also builds `../backend/libhnefatafl.a`, which
+GHC links. LTO objects in that archive can break a non-LTO consumer's link. The
+safe form is `-flto -ffat-lto-objects` (the `.a` then carries normal object code
+*and* LTO bytecode; GHC uses the normal code, the C side's own link uses LTO).
+cabal/ghc aren't available in this container (only `nix`), so I could not verify
+the backend link — hence a recommendation, not an unattended edit.
+
+**Recommended:** add `-flto -ffat-lto-objects` to `CFLAGS` (and `-flto` to the
+shared-lib/test/bench link), run `cabal build` + `cabal test` to confirm the
+backend still links and passes, then it's a ~8–9% free, portable win that also
+subsumes the manual board_occ inline.
+
 ### Candidate for the user to decide (not done — risk/scope or a judgment call)
+- **Enable `-flto -ffat-lto-objects`** (Exp7): ~8–9% measured, but verify the
+  Haskell backend still links the static lib first.
 - **Kogge-Stone file generation to drop `_r`** (bench/fileray.c shows it's the
   only viable rotation-free method, ~3× per-call cost). Net on this fast-PEXT
   box it is a *speed regression*, but on AMD Zen≤2 + cache-bound deep search the
