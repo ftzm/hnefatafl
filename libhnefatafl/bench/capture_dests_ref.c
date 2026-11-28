@@ -18,9 +18,6 @@
 #include <stdio.h>
 #include <x86intrin.h>
 
-layer gen_shield_wall_triggers(const layer allies, const layer foes,
-                               const layer occ);
-
 static u64 rs = 0x13198a2e03707344ULL;
 static u64 rnd(void) {
   rs ^= rs << 13;

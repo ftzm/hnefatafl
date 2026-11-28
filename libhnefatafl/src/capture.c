@@ -203,117 +203,129 @@ layer simple_capture_destinations(
        (north._[1] | south._[1] | east._[1] | west._[1]) & (~occ._[1])}};
 }
 
-/* Generate a layer of locations which, when landed upon, _may_
-trigger shield wall captures.
+#define RANK_0_BITS 0x7FFULL           // rank 0: word 0, bits 0-10
+#define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
 
-Specifically, this generates a layer of open squares at the edge which
-are adjacent to foe pieces , which themselves are adjacent to an
-opposing pieces in the inner row.
+/* Shield-wall triggers on ranks 0 and 10: empty squares on those ranks beside a
+ * foe on the same rank that is backed by an ally on the adjacent inner rank.
+ * Shield-wall captures only fire when the mover lands on such a flank square
+ * (see shield_wall_black/white).
+ *
+ * Only ranks are handled: rank 0 lies wholly in word 0 and rank 10 in word 1,
+ * so every step is a single-word op. The file edges are ranks 0 and 10 of the
+ * rotated board, so callers run this on both boards and rotate the (sparse)
+ * result of the other one across. */
+static inline layer
+rank_edge_shield_triggers(const layer allies, const layer foes, const layer occ) {
+  u64 r0 = foes._[0] & RANK_0_BITS & (allies._[0] >> 11);
+  u64 r10 = foes._[1] & RANK_10_BITS & (allies._[1] << 11);
+  if (!(r0 | r10)) {
+    return EMPTY_LAYER;
+  }
+  u64 t0 = ((r0 << 1) | (r0 >> 1)) & RANK_0_BITS & ~occ._[0];
+  u64 t1 = ((r10 << 1) | (r10 >> 1)) & RANK_10_BITS & ~occ._[1];
+  return (layer){{t0, t1}};
+}
 
-The idea is not to be perfectly accurate, but rather to rule out a
-majority of ineligible edge positions via a relatively cheap "bulk"
-computation, so that not every move to an edge position need do a full
-shield wall check. As such, the resulting layer may contain false
-positives, but may not contain false negatives, as the latter would
-never be checked and thus go undiscovered.
-*/
-static const layer rank_0_mask = {{0x7FFULL, 0}};
-static const layer rank_10_mask = {{0, 0x7FFULL << 46}};
+// Moves each set square through a rotation table (rotate_right or rotate_left).
+static inline layer rotate_squares(layer l, const u8 table[121]) {
+  layer out = EMPTY_LAYER;
+  MAP_INDICES(l, SET_INDEX(out, table[i]));
+  return out;
+}
 
-/* Squares where a moving piece could flank a shield wall: an empty edge square
- * adjacent, along that edge, to a foe on the same edge that is backed by an
- * ally on the adjacent inner square. Shield-wall captures only trigger when the
- * mover lands on such an edge square (see shield_wall_black/white), so these
- * are the only shield-wall candidates quiescence needs. Each edge is handled
- * with its own row/file mask, so no shift can carry a square across a row. */
-layer gen_shield_wall_triggers(
+/* All shield-wall triggers in the orientation of (allies, foes, occ): its own
+ * rank edges plus the other orientation's rank edges (this orientation's file
+ * edges) rotated across with `to_this`. */
+static inline layer shield_wall_triggers(
     const layer allies,
     const layer foes,
-    const layer occ) {
-  layer triggers = EMPTY_LAYER;
+    const layer occ,
+    const layer allies_other,
+    const layer foes_other,
+    const layer occ_other,
+    const u8 to_this[121]) {
+  return LAYER_OR(
+      rank_edge_shield_triggers(allies, foes, occ),
+      rotate_squares(
+          rank_edge_shield_triggers(allies_other, foes_other, occ_other),
+          to_this));
+}
 
-  // Most positions have no foe on any edge, so no wall can exist.
-  if (IS_EMPTY(LAYER_AND(foes, EDGES))) {
-    return triggers;
+static inline layer black_capture_allies(layer black, const board *b) {
+  layer allies = LAYER_OR(black, corners);
+  if (!CHECK_INDEX(b->king, 60)) {
+    allies = LAYER_OR(allies, throne);
   }
+  return allies;
+}
 
-  // bottom edge (rank 0), backed from rank 1
-  {
-    layer edges = LAYER_AND(LAYER_AND(foes, rank_0_mask), LAYER_SHIFTR(allies, 11));
-    layer flanks = LAYER_OR(LAYER_SHIFTL_SHORT(edges, 1), LAYER_SHIFTR(edges, 1));
-    triggers = LAYER_OR(triggers, LAYER_AND(flanks, rank_0_mask));
-  }
-
-  // top edge (rank 10), backed from rank 9
-  {
-    layer edges =
-        LAYER_AND(LAYER_AND(foes, rank_10_mask), LAYER_SHIFTL_SHORT(allies, 11));
-    layer flanks = LAYER_OR(LAYER_SHIFTL_SHORT(edges, 1), LAYER_SHIFTR(edges, 1));
-    triggers = LAYER_OR(triggers, LAYER_AND(flanks, rank_10_mask));
-  }
-
-  // file 0 edge, backed from file 1
-  {
-    layer edges = LAYER_AND(LAYER_AND(foes, file_mask_0), LAYER_SHIFTR(allies, 1));
-    layer flanks =
-        LAYER_OR(LAYER_SHIFTL_SHORT(edges, 11), LAYER_SHIFTR(edges, 11));
-    triggers = LAYER_OR(triggers, LAYER_AND(flanks, file_mask_0));
-  }
-
-  // file 10 edge, backed from file 9
-  {
-    layer edges =
-        LAYER_AND(LAYER_AND(foes, file_mask_10), LAYER_SHIFTL_SHORT(allies, 1));
-    layer flanks =
-        LAYER_OR(LAYER_SHIFTL_SHORT(edges, 11), LAYER_SHIFTR(edges, 11));
-    triggers = LAYER_OR(triggers, LAYER_AND(flanks, file_mask_10));
-  }
-
-  return LAYER_AND(triggers, LAYER_NOT(occ));
+static inline layer white_capture_allies(layer white, layer king) {
+  return LAYER_OR(LAYER_OR(LAYER_OR(white, king), corners), throne);
 }
 
 layer black_capture_destinations(const board *b) {
   layer occ = board_occ(*b);
-  layer allies = LAYER_OR(b->black, corners);
-  if (!CHECK_INDEX(b->king, 60)) {
-    allies = LAYER_OR(allies, throne);
-  }
+  layer allies = black_capture_allies(b->black, b);
   return LAYER_OR(
       simple_capture_destinations(allies, b->white, occ),
-      gen_shield_wall_triggers(allies, LAYER_OR(b->white, b->king), occ));
+      shield_wall_triggers(
+          allies,
+          LAYER_OR(b->white, b->king),
+          occ,
+          black_capture_allies(b->black_r, b),
+          LAYER_OR(b->white_r, b->king_r),
+          board_occ_r(*b),
+          rotate_left));
 }
 
 /* This includes the throne so it can be used with the king; pawns must remove
  * it before calculating destinations */
 layer white_capture_destinations(const board *b) {
   layer occ = LAYER_OR(corners, king_board_occ(*b));
-  layer allies =
-      LAYER_OR(LAYER_OR(LAYER_OR(b->white, b->king), corners), throne);
+  layer allies = white_capture_allies(b->white, b->king);
   return LAYER_OR(
       simple_capture_destinations(allies, b->black, occ),
-      gen_shield_wall_triggers(allies, b->black, occ));
+      shield_wall_triggers(
+          allies,
+          b->black,
+          occ,
+          white_capture_allies(b->white_r, b->king_r),
+          b->black_r,
+          LAYER_OR(corners, king_board_occ_r(*b)),
+          rotate_left));
 }
 
 layer black_capture_destinations_r(const board *b) {
   layer occ = board_occ_r(*b);
-  layer allies = LAYER_OR(b->black_r, corners);
-  if (!CHECK_INDEX(b->king, 60)) {
-    allies = LAYER_OR(allies, throne);
-  }
+  layer allies = black_capture_allies(b->black_r, b);
   return LAYER_OR(
       simple_capture_destinations(allies, b->white_r, occ),
-      gen_shield_wall_triggers(allies, LAYER_OR(b->white_r, b->king_r), occ));
+      shield_wall_triggers(
+          allies,
+          LAYER_OR(b->white_r, b->king_r),
+          occ,
+          black_capture_allies(b->black, b),
+          LAYER_OR(b->white, b->king),
+          board_occ(*b),
+          rotate_right));
 }
 
 /* This includes the throne so it can be used with the king; pawns must remove
  * it before calculating destinations */
 layer white_capture_destinations_r(const board *b) {
   layer occ = LAYER_OR(corners, king_board_occ_r(*b));
-  layer allies =
-      LAYER_OR(LAYER_OR(LAYER_OR(b->white_r, b->king_r), corners), throne);
+  layer allies = white_capture_allies(b->white_r, b->king_r);
   return LAYER_OR(
       simple_capture_destinations(allies, b->black_r, occ),
-      gen_shield_wall_triggers(allies, b->black_r, occ));
+      shield_wall_triggers(
+          allies,
+          b->black_r,
+          occ,
+          white_capture_allies(b->white, b->king),
+          b->black,
+          LAYER_OR(corners, king_board_occ(*b)),
+          rotate_right));
 }
 
 //******************************************************************************
