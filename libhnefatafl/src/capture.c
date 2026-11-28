@@ -217,50 +217,54 @@ shield wall check. As such, the resulting layer may contain false
 positives, but may not contain false negatives, as the latter would
 never be checked and thus go undiscovered.
 */
+static const layer rank_0_mask = {{0x7FFULL, 0}};
+static const layer rank_10_mask = {{0, 0x7FFULL << 46}};
+
+/* Squares where a moving piece could flank a shield wall: an empty edge square
+ * adjacent, along that edge, to a foe on the same edge that is backed by an
+ * ally on the adjacent inner square. Shield-wall captures only trigger when the
+ * mover lands on such an edge square (see shield_wall_black/white), so these
+ * are the only shield-wall candidates quiescence needs. Each edge is handled
+ * with its own row/file mask, so no shift can carry a square across a row. */
 layer gen_shield_wall_triggers(
     const layer allies,
     const layer foes,
     const layer occ) {
   layer triggers = EMPTY_LAYER;
-  layer open = LAYER_NOT(occ);
 
-  // north
+  // bottom edge (rank 0), backed from rank 1
   {
-    u64 edges = foes._[1] & (allies._[1] << 11);
-    u64 left = (edges << 1);
-    u64 right = (edges >> 1);
-    triggers._[1] |= left | right;
+    layer edges = LAYER_AND(LAYER_AND(foes, rank_0_mask), LAYER_SHIFTR(allies, 11));
+    layer flanks = LAYER_OR(LAYER_SHIFTL_SHORT(edges, 1), LAYER_SHIFTR(edges, 1));
+    triggers = LAYER_OR(triggers, LAYER_AND(flanks, rank_0_mask));
   }
 
-  // south
+  // top edge (rank 10), backed from rank 9
   {
-    u64 edges = foes._[0] & (allies._[0] >> 11);
-    u64 left = (edges << 1);
-    u64 right = (edges >> 1);
-    triggers._[0] |= left | right;
+    layer edges =
+        LAYER_AND(LAYER_AND(foes, rank_10_mask), LAYER_SHIFTL_SHORT(allies, 11));
+    layer flanks = LAYER_OR(LAYER_SHIFTL_SHORT(edges, 1), LAYER_SHIFTR(edges, 1));
+    triggers = LAYER_OR(triggers, LAYER_AND(flanks, rank_10_mask));
   }
 
-  // east
+  // file 0 edge, backed from file 1
   {
-    layer edges = LAYER_AND(foes, LAYER_SHIFTR(allies, 1));
-    layer up = LAYER_SHIFTL_SHORT(edges, 11);
-    layer down = LAYER_SHIFTR(edges, 11);
-    triggers = LAYER_OR(triggers, LAYER_OR(up, down));
+    layer edges = LAYER_AND(LAYER_AND(foes, file_mask_0), LAYER_SHIFTR(allies, 1));
+    layer flanks =
+        LAYER_OR(LAYER_SHIFTL_SHORT(edges, 11), LAYER_SHIFTR(edges, 11));
+    triggers = LAYER_OR(triggers, LAYER_AND(flanks, file_mask_0));
   }
 
-  // west
+  // file 10 edge, backed from file 9
   {
-    layer edges = LAYER_AND(foes, LAYER_SHIFTL_SHORT(allies, 1));
-    layer up = LAYER_SHIFTL_SHORT(edges, 11);
-    layer down = LAYER_SHIFTR(edges, 11);
-    triggers = LAYER_OR(triggers, LAYER_OR(up, down));
+    layer edges =
+        LAYER_AND(LAYER_AND(foes, file_mask_10), LAYER_SHIFTL_SHORT(allies, 1));
+    layer flanks =
+        LAYER_OR(LAYER_SHIFTL_SHORT(edges, 11), LAYER_SHIFTR(edges, 11));
+    triggers = LAYER_OR(triggers, LAYER_AND(flanks, file_mask_10));
   }
 
-  // limit to open squares at the edge.
-  triggers = LAYER_AND(triggers, open);
-  triggers = LAYER_AND(triggers, EDGES);
-
-  return triggers;
+  return LAYER_AND(triggers, LAYER_NOT(occ));
 }
 
 layer black_capture_destinations(const board *b) {

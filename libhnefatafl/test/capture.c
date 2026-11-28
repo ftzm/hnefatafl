@@ -693,6 +693,170 @@ TEST test_shield_wall_trigger_with_king_both_orientations(void) {
   PASS();
 }
 
+/* The king beside corner 0 on the file-0 edge is not backed by any black
+ * piece, so it offers no shield-wall flank. (A row-wrapping shift once let
+ * corner 10 appear "behind" it and produced a bogus trigger at 22.) */
+TEST test_shield_wall_trigger_no_row_wrap(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  #"
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT(IS_EMPTY(black_capture_destinations(&b)));
+  ASSERT(IS_EMPTY(black_capture_destinations_r(&b)));
+  PASS();
+}
+
+/* A foe one square in from the edge is not part of a shield wall, so the edge
+ * square beside it is not a trigger, even though it is an empty edge square
+ * next to a backed foe. */
+TEST test_shield_wall_trigger_requires_foe_on_edge(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  X  O  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT_FALSE(CHECK_INDEX(black_capture_destinations(&b), 5));
+  ASSERT_FALSE(
+      CHECK_INDEX(rotate_layer_left(black_capture_destinations_r(&b)), 5));
+  PASS();
+}
+
+// -----------------------------------------------------------------------------
+// Rule-based reference for capture destinations, compared on random positions.
+
+static bool ref_on(layer l, int r, int f) {
+  return r >= 0 && r <= 10 && f >= 0 && f <= 10 && CHECK_INDEX(l, r * 11 + f);
+}
+
+/* Empty squares from which a move sandwiches a foe against an ally in some
+ * orthogonal direction, plus empty edge squares that flank a backed foe on the
+ * same edge. */
+static layer ref_capture_destinations(layer allies, layer simple_foes,
+                                      layer wall_foes, layer occ) {
+  static const int dr[4] = {1, -1, 0, 0}, df[4] = {0, 0, 1, -1};
+  layer out = EMPTY_LAYER;
+  for (int r = 0; r < 11; r++) {
+    for (int f = 0; f < 11; f++) {
+      if (ref_on(occ, r, f))
+        continue;
+      for (int d = 0; d < 4; d++) {
+        if (ref_on(simple_foes, r + dr[d], f + df[d])
+            && ref_on(allies, r + 2 * dr[d], f + 2 * df[d])) {
+          SET_INDEX(out, r * 11 + f);
+        }
+      }
+    }
+  }
+  for (int r = 0; r < 11; r++) {
+    for (int f = 0; f < 11; f++) {
+      if (!ref_on(wall_foes, r, f))
+        continue;
+      int ir = r == 0 ? 1 : r == 10 ? -1 : 0;
+      int ifl = (ir == 0) ? (f == 0 ? 1 : f == 10 ? -1 : 0) : 0;
+      if ((ir == 0 && ifl == 0) || !ref_on(allies, r + ir, f + ifl))
+        continue;
+      for (int s = -1; s <= 1; s += 2) {
+        int tr = ir ? r : r + s, tf = ir ? f + s : f;
+        if (tr >= 0 && tr <= 10 && tf >= 0 && tf <= 10 && !ref_on(occ, tr, tf))
+          SET_INDEX(out, tr * 11 + tf);
+      }
+    }
+  }
+  return out;
+}
+
+static layer board_bits(layer l) {
+  l._[1] &= ((u64)1 << (121 - 64)) - 1;
+  return l;
+}
+
+static u64 ref_rng = 0x13198a2e03707344ULL;
+static u64 ref_rand(void) {
+  ref_rng ^= ref_rng << 13;
+  ref_rng ^= ref_rng >> 7;
+  ref_rng ^= ref_rng << 17;
+  return ref_rng;
+}
+
+// Biased towards edges and the rows beside them so shield walls occur often.
+static int ref_square(void) {
+  int r = ref_rand() % 11, f = ref_rand() % 11;
+  switch (ref_rand() % 4) {
+  case 0: r = (ref_rand() & 1) ? 0 : 10; break;
+  case 1: f = (ref_rand() & 1) ? 0 : 10; break;
+  case 2: r = (ref_rand() & 1) ? 1 : 9; break;
+  default: break;
+  }
+  return r * 11 + f;
+}
+
+static bool ref_free(const board *b, int i) {
+  return !(CHECK_INDEX(b->black, i) || CHECK_INDEX(b->white, i)
+           || CHECK_INDEX(b->king, i))
+         && i != 0 && i != 10 && i != 110 && i != 120;
+}
+
+TEST test_capture_destinations_match_reference(void) {
+  for (int n = 0; n < 20000; n++) {
+    board b = {0};
+    int k = (ref_rand() % 4 == 0) ? 60 : ref_square();
+    while (!ref_free(&b, k))
+      k = ref_square();
+    SET_INDEX(b.king, k);
+    int nb = 2 + ref_rand() % 24, nw = ref_rand() % 13;
+    for (int j = 0; j < nb; j++) {
+      int i = ref_square();
+      if (ref_free(&b, i) && i != 60)
+        SET_INDEX(b.black, i);
+    }
+    for (int j = 0; j < nw; j++) {
+      int i = ref_square();
+      if (ref_free(&b, i) && i != 60)
+        SET_INDEX(b.white, i);
+    }
+    b.black_r = rotate_layer_right(b.black);
+    b.white_r = rotate_layer_right(b.white);
+    b.king_r = rotate_layer_right(b.king);
+
+    layer black_allies = LAYER_OR(b.black, corners);
+    if (!CHECK_INDEX(b.king, 60))
+      black_allies = LAYER_OR(black_allies, throne);
+    layer black_expected = ref_capture_destinations(
+        black_allies, b.white, LAYER_OR(b.white, b.king), board_occ(b));
+    layer white_allies =
+        LAYER_OR(LAYER_OR(LAYER_OR(b.white, b.king), corners), throne);
+    layer white_expected = ref_capture_destinations(
+        white_allies, b.black, b.black, LAYER_OR(corners, king_board_occ(b)));
+
+    ASSERT(LAYERS_EQUAL(board_bits(black_capture_destinations(&b)),
+                        black_expected));
+    ASSERT(LAYERS_EQUAL(
+        board_bits(black_capture_destinations_r(&b)),
+        rotate_layer_right(black_expected)));
+    ASSERT(LAYERS_EQUAL(board_bits(white_capture_destinations(&b)),
+                        white_expected));
+    ASSERT(LAYERS_EQUAL(
+        board_bits(white_capture_destinations_r(&b)),
+        rotate_layer_right(white_expected)));
+  }
+  PASS();
+}
+
 SUITE(capture_suite) {
   RUN_TEST(test_capture_s_m);
   RUN_TEST(test_capture_s_left);
@@ -713,4 +877,7 @@ SUITE(capture_suite) {
   RUN_TEST(test_throne_capture_dest_white_occupied);
   RUN_TEST(test_throne_capture_dest_white_unoccupied);
   RUN_TEST(test_shield_wall_trigger_with_king_both_orientations);
+  RUN_TEST(test_shield_wall_trigger_no_row_wrap);
+  RUN_TEST(test_shield_wall_trigger_requires_foe_on_edge);
+  RUN_TEST(test_capture_destinations_match_reference);
 }
