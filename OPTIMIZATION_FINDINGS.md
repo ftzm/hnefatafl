@@ -331,6 +331,91 @@ session on correctness-critical code.
 **Conclusion:** after inlining `board_occ` and fixing the king-capture check,
 the remaining hot code is already well-tuned. No further safe, measurable,
 production-reaching win was found without deep algorithmic work.
+_(Superseded by phase 2 below: looking at the search structure and checking the
+geometric code against rule references found substantially more.)_
+
+---
+
+## Phase 2 — "investigate everything" (rule-based references + structural waste)
+
+Approach change: instead of micro-tuning leaf functions, (1) a behavioural
+**fingerprint** of the search (every stat, score and full PV over 8 searches,
+`bench/fingerprint.c`) gates every change — a behaviour-preserving change must
+leave it byte-identical; (2) **callgrind instruction counts** on a fixed depth-4
+search as a deterministic cost metric (wall time on this VM swings ±40%);
+(3) **min-of-N alternating wall time** to confirm anything that changes the
+instruction mix rather than removing work; (4) **rule-based reference
+implementations** to check hand-optimised geometric code.
+
+### Bugs found and fixed (behaviour changes, each with a failing-then-passing test)
+
+1. **Rotated black shield-wall triggers used the unrotated king**
+   (`black_capture_destinations_r` passed `b->king` instead of `b->king_r`). When
+   the king was part of a white wall, the flank squares were missing from the
+   rotated layer, so quiescence never generated black's vertical moves that
+   complete those walls. A rule reference showed required triggers missing on
+   4.2% of random positions.
+2. **Shield-wall triggers were a loose, row-wrapping superset.** The rank blocks
+   covered whole word halves, the file blocks the whole board, and the ±1 shifts
+   wrapped across rows (corner 10 "backed" a king on square 11). Every extra was a
+   non-capturing move quiescence explored for nothing. Rewritten from exact edge
+   geometry; all four destination computations now equal the rule reference.
+3. **The TT move was searched twice in `search_black`** (13,309 times over the
+   fingerprint run): the "skip TT move" check ran before the selection sort
+   swapped a move into the slot.
+
+All three keep identical scores and PVs on all 8 fingerprint searches, with fewer
+nodes.
+
+### Performance wins (fingerprint byte-identical)
+
+| change | instructions | wall time |
+|---|---:|---:|
+| inline `position_set` lookups | −0.6% | (work removal) |
+| drop dead escape-in-2 extraction + eager move gen in `quiesce_black` | −4.7% | (work removal) |
+| derive rotated capture dests by rotating the sparse result | **−8.7%** | (work removal) |
+| skip shield-wall triggers when no foe is on an edge | −1.2% | (work removal) |
+| AVX2 exact first-argmax for move ordering | −5.3% | **−5.5%** min-of-12 |
+| single-king move generation by row scans (`king_moves_to`) | −1.8% | −1.8% min-of-12 |
+
+The rotated-dests win (the largest) was only valid *because of* bug fixes 1–2:
+before them the two orientations didn't agree.
+
+**Cumulative, phase 2:** 10.41G → 8.28G instructions (−20.4%); **10.5% faster**
+wall time (min-of-12, depth-5 searches, phase start vs HEAD). With phase 1,
+roughly **~22% faster than the start of the session**.
+
+### Verified correct (no change needed)
+
+Rule-reference checks, all 0 mismatches: capture **application** incl. shield
+walls, king-in-wall, rotated layers and zobrist (337k moves, 142k wall captures,
+`bench/apply_captures_ref.c`); `corner_paths_1` (436k trials,
+`bench/corner_paths_1_ref.c`); `surrounded` (400k boards incl. 123k enclosures,
+`bench/surrounded_equiv.c`). `corner_paths_2_new` / `corner_moves_2` already have
+theft property tests.
+
+### Investigated, not adopted (with measurements)
+
+- **Branchless custodial captures** via `foe_masks`/`ally_masks`: correct, −0.4%
+  instructions — original branches are well predicted. Not worth two code paths.
+- **`moves_from_layers` empty early-out**: −0.27%. Not worth it.
+- **Inline branchless `dirty_get_row`** (128-bit shift): −0.4% instructions but no
+  wall-time gain (variable shift vs predicted jump table).
+- **Row-scan `king_moves_count`**: exact but *slower* in cycles (14.2 vs 13.3).
+- **Deferring `quiesce_black`'s eval past escape-in-1** (23.6% of evals discarded):
+  correct, but the saving (~1%) is below the measurable noise floor; not committed.
+- **Kogge-Stone `surrounded`**: costed ~3× per iteration vs typical 2–4-step paths.
+- **PEXT-free rightward rays** (Kogge-Stone, `bench/rightward_ks.c`): exact, but
+  2.35× slower on this fast-PEXT Intel (9.5 vs 4.0 cyc). Likely several times
+  *faster* on AMD Zen≤2 where PEXT/PDEP are microcoded. ~10 PEXT sites; a build
+  option is a deployment-hardware decision — left to the user.
+
+### Process note
+
+The `position_set` inlining commit broke `bench/position_set.c` (it carried a
+private `fastrange64`), and therefore the default `make all`/CI build, until the
+follow-up `fix(bench)` commit; my gate built only the fingerprint bench at the
+time (it now builds all benchmarks). Squash the two when merging.
 
 ## Summary of recommendations
 
