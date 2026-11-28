@@ -305,6 +305,33 @@ king-mobility cluster (~12%) are the largest aggregates. There is no quick swap
 left (the fast variants are already the ones in use); gains there would be real
 algorithmic work.
 
+### Exp9 — the two hot clusters, dug into directly (no win; both already optimal)
+
+The callgrind profile's two largest aggregates, examined function by function:
+
+**Capture move-gen (~14%): `simple_capture_destinations` + `gen_shield_wall_triggers`.**
+Both are tight, branchless SWAR — a fixed sequence of 128-bit shifts, ANDs and
+ORs over the four directions, no redundant recomputation, no branches to guard.
+`__m128i` does **not** help: the hot operation is a 128-bit bit-shift that
+crosses the two-word boundary (a bit moving from word 0 into word 1), and SSE
+has no single-instruction cross-lane bit-shift (`_mm_slli_si128` is byte-granular
+and per-lane), so a SIMD version needs *more* instructions than the scalar pair.
+These are scalar-optimal. No change.
+
+**King-mobility (~12%): `king_moves_count`, `moves_to_king_impl`,
+`corner_paths_2_new`, `corner_moves_2`.** The hot path already uses the
+*optimized* variants: `corner_paths_2_new` (the tuned rewrite of
+`corner_paths_2`; `corner_paths_1` is a different, cold near-corner computation,
+not an alternative), and the fastest `king_moves_count` (its two siblings
+`king_moves_count2`/`get_king_move_count` bench the same or slower). No slower
+variant is in use, so there is no king_captured-style swap left here. Gains would
+require genuinely new path-analysis algorithms — out of scope for an unattended
+session on correctness-critical code.
+
+**Conclusion:** after inlining `board_occ` and fixing the king-capture check,
+the remaining hot code is already well-tuned. No further safe, measurable,
+production-reaching win was found without deep algorithmic work.
+
 ## Summary of recommendations
 
 ### Applied this session (committed, each green, portable)
