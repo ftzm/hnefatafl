@@ -666,6 +666,113 @@ TEST test_throne_capture_dest_white_unoccupied(void) {
   return TEST_CAPTURE_DESTINATIONS(board, dests, false);
 }
 
+/* A white shield wall on the file-0 edge holding the king and a pawn, backed
+ * by black on file 1 and closed by black at (r5,f0)=55. Landing on (r2,f0)=22
+ * completes it, so 22 must be a capture destination in both orientations: the
+ * unrotated layer masks horizontal moves and the rotated layer masks vertical
+ * moves. */
+TEST test_shield_wall_dest_with_king_both_orientations(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  X"
+                    ".  .  .  .  .  .  .  .  .  X  O"
+                    ".  .  .  .  .  .  .  .  .  X  #"
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT(CHECK_INDEX(black_capture_destinations(&b), 22));
+  ASSERT(CHECK_INDEX(rotate_layer_left(black_capture_destinations_r(&b)), 22));
+  PASS();
+}
+
+/* The same wall with its far end (55) open captures nothing, so neither flank
+ * is a capture destination. */
+TEST test_shield_wall_open_end_is_not_dest(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  X  O"
+                    ".  .  .  .  .  .  .  .  .  X  #"
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  layer dests = black_capture_destinations(&b);
+  ASSERT_FALSE(CHECK_INDEX(dests, 22));
+  ASSERT_FALSE(CHECK_INDEX(dests, 55));
+  PASS();
+}
+
+/* A closed, backed wall consisting only of the king captures nothing (the
+ * king is never captured by a shield wall), so its flank is not a
+ * destination. */
+TEST test_shield_wall_king_only_is_not_dest(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  X"
+                    ".  .  .  .  .  .  .  .  .  X  #"
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT_FALSE(CHECK_INDEX(black_capture_destinations(&b), 22));
+  PASS();
+}
+
+/* The king beside corner 0 on the file-0 edge is not backed by any black
+ * piece, so it offers no shield-wall flank. (A row-wrapping shift once let
+ * corner 10 appear "behind" it and produced a bogus trigger at 22.) */
+TEST test_shield_wall_trigger_no_row_wrap(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  #"
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT(IS_EMPTY(black_capture_destinations(&b)));
+  ASSERT(IS_EMPTY(black_capture_destinations_r(&b)));
+  PASS();
+}
+
+/* A foe one square in from the edge is not part of a shield wall, so the edge
+ * square beside it is not a trigger, even though it is an empty edge square
+ * next to a backed foe. */
+TEST test_shield_wall_trigger_requires_foe_on_edge(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  X  O  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT_FALSE(CHECK_INDEX(black_capture_destinations(&b), 5));
+  ASSERT_FALSE(
+      CHECK_INDEX(rotate_layer_left(black_capture_destinations_r(&b)), 5));
+  PASS();
+}
+
 SUITE(capture_suite) {
   RUN_TEST(test_capture_s_m);
   RUN_TEST(test_capture_s_left);
@@ -685,4 +792,9 @@ SUITE(capture_suite) {
   RUN_TEST(test_throne_capture_dest_black_unoccupied);
   RUN_TEST(test_throne_capture_dest_white_occupied);
   RUN_TEST(test_throne_capture_dest_white_unoccupied);
+  RUN_TEST(test_shield_wall_dest_with_king_both_orientations);
+  RUN_TEST(test_shield_wall_open_end_is_not_dest);
+  RUN_TEST(test_shield_wall_king_only_is_not_dest);
+  RUN_TEST(test_shield_wall_trigger_no_row_wrap);
+  RUN_TEST(test_shield_wall_trigger_requires_foe_on_edge);
 }
