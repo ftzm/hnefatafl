@@ -338,21 +338,27 @@ runs: 1.11, 1.08, 1.10, 0.97, 1.18 → **mean ≈ 1.09, ~8–9% faster**, from L
 auto-inlining the remaining cross-TU hot functions (score updates, victory
 checks, move-gen helpers). Zero source change.
 
-**Why not committed:** `CFLAGS` also builds `../backend/libhnefatafl.a`, which
-GHC links. LTO objects in that archive can break a non-LTO consumer's link. The
-safe form is `-flto -ffat-lto-objects` (the `.a` then carries normal object code
-*and* LTO bytecode; GHC uses the normal code, the C side's own link uses LTO).
-cabal/ghc aren't available in this container (only `nix`), so I could not verify
-the backend link — hence a recommendation, not an unattended edit.
+**RETRACTED as a production win — it does not help this project.** Both shipped
+artifacts are Haskell: the web API server *and* the release CLI
+(`build-release.sh` builds `hnefatafl:exe:cli`, a cabal executable). Both link
+`libhnefatafl.a` through GHC. Cross-TU LTO is a whole-program *link-time* step;
+GHC links the static archive normally and never runs that step over it, so the
+C library's internal cross-TU inlining never happens for production. The ~8–9%
+measured above was a standalone whole-program C build (bench/test binaries),
+which is **not** a shipped artifact. So `-flto` on `CFLAGS` would speed up the
+C test/bench binaries only, not the server or CLI. Not worth the build-config
+churn. (Separately, the Haskell toolchain can't be provisioned in this container
+anyway — `nix develop` needs `haskell.nix` from GitHub, which the proxy blocks.)
 
-**Recommended:** add `-flto -ffat-lto-objects` to `CFLAGS` (and `-flto` to the
-shared-lib/test/bench link), run `cabal build` + `cabal test` to confirm the
-backend still links and passes, then it's a ~8–9% free, portable win that also
-subsumes the manual board_occ inline.
+This is also *why the board_occ and king_captured wins are the right kind*: they
+are source changes compiled into the `.a`'s C objects at C-compile time, so they
+reach production regardless of how GHC links — unlike LTO.
 
 ### Candidate for the user to decide (not done — risk/scope or a judgment call)
-- **Enable `-flto -ffat-lto-objects`** (Exp7): ~8–9% measured, but verify the
-  Haskell backend still links the static lib first.
+- ~~Enable `-flto`~~ **RETRACTED** (Exp7): measured ~8–9% on standalone C
+  binaries, but both production artifacts (server + CLI) are GHC-linked against
+  the static lib, and GHC does not run cross-TU LTO over it — so LTO gives *no*
+  production benefit here. Not worth doing.
 - **Kogge-Stone file generation to drop `_r`** (bench/fileray.c shows it's the
   only viable rotation-free method, ~3× per-call cost). Net on this fast-PEXT
   box it is a *speed regression*, but on AMD Zen≤2 + cache-bound deep search the
