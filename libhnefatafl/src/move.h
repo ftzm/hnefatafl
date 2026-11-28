@@ -117,6 +117,19 @@ moves_to_king(board b, layer targets, layer targets_r) {
   return results;
 }
 
+/* Moves of the single king at king_pos to squares in targets/targets_r, in
+ * the same order moves_to_king_impl produces them: toward higher files
+ * unrotated, then rotated, then toward lower files unrotated, then rotated,
+ * each ascending. Bits above square 120 in the targets are ignored. */
+void king_moves_to(
+    layer targets,
+    layer targets_r,
+    int king_pos,
+    layer occ,
+    layer occ_r,
+    move *ms,
+    int *total);
+
 layer white_move_coverage(const board *b);
 
 int black_moves_count(const board *b);

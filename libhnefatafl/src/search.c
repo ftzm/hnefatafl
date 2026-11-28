@@ -1270,16 +1270,13 @@ i32 quiesce_white(
     // generate capture moves for king
     move ms[100];
     int total = 0;
-    moves_to_king_impl(
+    king_moves_to(
         LAYER_AND(capture_dests, LAYER_NOT(corners)),
         LAYER_AND(capture_dests_r, LAYER_NOT(corners)),
-        b.king,
-        b.king_r,
+        king_pos,
         king_board_occ(b),
         king_board_occ_r(b),
         ms,
-        NULL,
-        NULL,
         &total);
 
     // hacky bounds check
@@ -2509,16 +2506,13 @@ i32 search_white(
   {
     move ms[20];
     int total = 0;
-    moves_to_king_impl(
+    king_moves_to(
         all_king_destinations,
         all_king_destinations_r,
-        b.king,
-        b.king_r,
+        LOWEST_INDEX(b.king),
         king_board_occ(b),
         king_board_occ_r(b),
         ms,
-        NULL,
-        NULL,
         &total);
 
     // hacky bounds check

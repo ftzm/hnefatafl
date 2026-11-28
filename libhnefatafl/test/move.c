@@ -2601,6 +2601,72 @@ TEST test_validate_black_moves(void) {
   PASS();
 }
 
+/* king_moves_to must produce exactly the move sequence moves_to_king_impl
+ * produces, order included (the search iterates moves in generation order),
+ * both for sparse target sets (capture destinations) and for every
+ * unoccupied square including the non-square bits above 120. */
+TEST test_king_moves_to_matches_moves_to_king_impl(void) {
+  u64 rng = 0x3f84d5b5b5470917ULL;
+#define KMT_RAND() (rng ^= rng << 13, rng ^= rng >> 7, rng ^= rng << 17, rng)
+  for (int kp = 0; kp < 121; kp++) {
+    if (kp == 0 || kp == 10 || kp == 110 || kp == 120)
+      continue;
+    for (int t = 0; t < 400; t++) {
+      board b = {0};
+      SET_INDEX(b.king, kp);
+      int pieces = KMT_RAND() % 30;
+      for (int j = 0; j < pieces; j++) {
+        int i = KMT_RAND() % 121;
+        if (i == kp || i == 0 || i == 10 || i == 110 || i == 120 || i == 60)
+          continue;
+        if (KMT_RAND() & 1)
+          SET_INDEX(b.black, i);
+        else if (!CHECK_INDEX(b.black, i))
+          SET_INDEX(b.white, i);
+      }
+      b.black_r = rotate_layer_right(b.black);
+      b.white_r = rotate_layer_right(b.white);
+      b.king_r = rotate_layer_right(b.king);
+      layer occ = king_board_occ(b);
+      layer occ_r = king_board_occ_r(b);
+      layer targets = LAYER_NOT(occ);
+      layer targets_r = LAYER_NOT(occ_r);
+      if (t & 1) {
+        targets = EMPTY_LAYER;
+        int nt = KMT_RAND() % 20;
+        for (int j = 0; j < nt; j++) {
+          int i = KMT_RAND() % 121;
+          if (!CHECK_INDEX(occ, i) && i != 0 && i != 10 && i != 110
+              && i != 120)
+            SET_INDEX(targets, i);
+        }
+        targets_r = rotate_layer_right(targets);
+      }
+      move expected[100], actual[100];
+      int n_expected = 0, n_actual = 0;
+      moves_to_king_impl(
+          targets,
+          targets_r,
+          b.king,
+          b.king_r,
+          occ,
+          occ_r,
+          expected,
+          NULL,
+          NULL,
+          &n_expected);
+      king_moves_to(targets, targets_r, kp, occ, occ_r, actual, &n_actual);
+      ASSERT_EQ(n_expected, n_actual);
+      for (int k = 0; k < n_expected; k++) {
+        ASSERT_EQ(expected[k].orig, actual[k].orig);
+        ASSERT_EQ(expected[k].dest, actual[k].dest);
+      }
+    }
+  }
+#undef KMT_RAND
+  PASS();
+}
+
 SUITE(move_suite) {
 
   init_move_globals();
@@ -2623,6 +2689,7 @@ SUITE(move_suite) {
   RUN_TEST(test_black_moves_count);
   RUN_TEST(test_white_moves_count);
   RUN_TEST(test_king_moves_count);
+  RUN_TEST(test_king_moves_to_matches_moves_to_king_impl);
   RUN_TEST(test_generator_moves_black);
   RUN_TEST(test_generator_moves_white);
   RUN_TEST(king_hopover);

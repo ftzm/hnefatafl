@@ -1719,6 +1719,64 @@ move *all_white_moves(board b, position_set *ps, int *total) {
   return output;
 }
 
+// Row r (0-10) of a layer as a clean 11-bit value.
+static inline u32 king_row_bits(layer l, int r) {
+  if (r < 5)
+    return (u32)(l._[0] >> (r * 11)) & 0x7FF;
+  if (r > 5)
+    return (u32)(l._[1] >> (r * 11 - 64)) & 0x7FF;
+  return GET_CENTER_ROW(l);
+}
+
+// Appends moves from orig to the squares of row r in files [lo, hi] that are
+// set in target_row, ascending; rotated rows convert back via rotate_left.
+static inline void emit_king_row(
+    u32 target_row,
+    int r,
+    int lo,
+    int hi,
+    int orig,
+    bool rotated,
+    move *ms,
+    int *total) {
+  if (hi < lo)
+    return;
+  u32 hits = target_row & (((1u << (hi - lo + 1)) - 1) << lo);
+  while (hits) {
+    int i = r * 11 + _tzcnt_u32(hits);
+    ms[(*total)++] = (move){orig, rotated ? rotate_left[i] : i};
+    hits &= hits - 1;
+  }
+}
+
+/* The king is a single piece, so each ray is a row scan of the 11-bit
+ * occupancy either side of it: trailing zeros above it (with a sentinel past
+ * file 10) give the reach toward higher files, leading zeros below it the
+ * reach toward lower files. The file is the same scan on the rotated board. */
+void king_moves_to(
+    layer targets,
+    layer targets_r,
+    int king_pos,
+    layer occ,
+    layer occ_r,
+    move *ms,
+    int *total) {
+  int r = king_pos / 11, f = king_pos % 11;
+  int king_pos_r = rotate_right[king_pos];
+  int rr = king_pos_r / 11, fr = king_pos_r % 11;
+  u32 row = king_row_bits(occ, r);
+  u32 row_r = king_row_bits(occ_r, rr);
+  int up = _tzcnt_u32((row >> (f + 1)) | (1u << (10 - f)));
+  int up_r = _tzcnt_u32((row_r >> (fr + 1)) | (1u << (10 - fr)));
+  int down = f - 32 + _lzcnt_u32(row & ((1u << f) - 1));
+  int down_r = fr - 32 + _lzcnt_u32(row_r & ((1u << fr) - 1));
+  u32 t = king_row_bits(targets, r), t_r = king_row_bits(targets_r, rr);
+  emit_king_row(t, r, f + 1, f + up, king_pos, false, ms, total);
+  emit_king_row(t_r, rr, fr + 1, fr + up_r, king_pos, true, ms, total);
+  emit_king_row(t, r, f - down, f - 1, king_pos, false, ms, total);
+  emit_king_row(t_r, rr, fr - down_r, fr - 1, king_pos, true, ms, total);
+}
+
 /* all king moves, with any illegal repetitions removed */
 move *all_king_moves(board b, position_set *ps, int *total) {
   u64 board_hash = hash_for_board(b, false);
