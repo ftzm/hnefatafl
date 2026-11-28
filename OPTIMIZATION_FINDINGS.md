@@ -193,7 +193,29 @@ Other by-value `board` params checked: `boards_equal` (192 B!) is tests-only,
 are cold. None are per-node hot, so none converted.
 
 ### Exp5 — capture detection + king-capture checks
-_status: pending_
+_status: in progress. **Second committed win.**_
+
+**Win found and applied: hot-path king-capture used the slower of two identical
+implementations.** `victory.c` has two ways to test "king surrounded":
+- `king_capture_check` — builds the surround mask with a **runtime
+  `layer_shift`** of `SURROUND_MASK`. Used by `black_victory`, which the search
+  calls **per node** after black moves (search.c:1070, 2397).
+- `king_captured` — a **precomputed `surround_masks[king_pos]` lookup**. Used
+  only by the API status path.
+
+Bench (existing `king_capture` suite, 1936 calls/iter):
+
+| impl | time |
+|---|---:|
+| `king_capture_check` (runtime shift, was in hot path) | 8.59 µs |
+| `king_captured` (table lookup) | 7.44 µs |
+| `king_capture_check_ref` (naive bit checks) | 15.3 µs |
+
+Verified exhaustively identical (`bench/kingcap_equiv.c`, 3872 configs, 0
+mismatch). Pointed `black_victory` at `king_captured` → **~13% faster** on that
+per-node check, fully portable, one line. Suite green (233/233).
+
+_Still to do in Exp5: capture *application* (apply_captures / shield wall)._
 
 ### Exp6 — move extraction (bit iteration)
 _status: pending_
