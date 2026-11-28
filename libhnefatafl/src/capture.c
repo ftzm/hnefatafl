@@ -206,31 +206,86 @@ layer simple_capture_destinations(
 #define RANK_0_BITS 0x7FFULL           // rank 0: word 0, bits 0-10
 #define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
 
-/* Shield-wall triggers on ranks 0 and 10: empty squares on those ranks beside a
- * foe on the same rank that is backed by an ally on the adjacent inner rank.
- * Shield-wall captures only fire when the mover lands on such a flank square
- * (see shield_wall_black/white).
+/* Shield-wall capture squares on one edge row: the empty squares where a
+ * landing piece completes a capturable shield wall. Bits are in place in the
+ * word holding the row; `backers` is the friendly inner row shifted onto it.
  *
- * These are candidates, not captures. Only the foe next to the flank square is
- * checked; a capture also needs every foe in the run backed and the far end of
- * the run closed by an ally or a corner, which the full shield-wall check
- * decides on landing. The layer can therefore contain squares that capture
- * nothing, but never misses a square that does.
+ * Seen from the landing square, a wall is a contiguous run of foes along the
+ * edge, every one backed by a friendly piece on the inner row, closed at the
+ * far end by a friendly piece or a corner (`allies` includes the corners), and
+ * holding at least one pawn (the king takes part in a wall but is never
+ * captured). Each direction is two occluded fills along the row: from the
+ * closers through backed foes, which marks backed foes whose run reaches a
+ * closer, then from the pawns within those, which keeps only runs with a pawn.
+ * The landing square is the empty square just before such a run. Runs are at
+ * most nine squares, so four doubling steps cover them.
  *
- * Only ranks are handled: rank 0 lies wholly in word 0 and rank 10 in word 1,
- * so every step is a single-word op. The file edges are ranks 0 and 10 of the
- * rotated board, so callers run this on both boards and rotate the (sparse)
- * result of the other one across. */
-static inline layer
-rank_edge_shield_triggers(const layer allies, const layer foes, const layer occ) {
-  u64 r0 = foes._[0] & RANK_0_BITS & (allies._[0] >> 11);
-  u64 r10 = foes._[1] & RANK_10_BITS & (allies._[1] << 11);
-  if (!(r0 | r10)) {
-    return EMPTY_LAYER;
+ * `backed` (foes on the row with a friendly piece behind them) is computed by
+ * the caller, which skips this call when it is empty -- the usual case. */
+static u64 edge_row_shield_wall_dests(
+    u64 backed,
+    u64 pawns,
+    u64 allies,
+    u64 occ,
+    u64 row) {
+  const u64 closers = allies & row;
+  u64 g, p, run, h;
+
+  // runs closed at the higher-index end: fill toward lower indices
+  g = closers, p = backed;
+  g |= p & (g >> 1), p &= p >> 1;
+  g |= p & (g >> 2), p &= p >> 2;
+  g |= p & (g >> 4), p &= p >> 4;
+  g |= p & (g >> 8);
+  run = g & backed;
+  h = pawns & run, p = run;
+  h |= p & (h >> 1), p &= p >> 1;
+  h |= p & (h >> 2), p &= p >> 2;
+  h |= p & (h >> 4), p &= p >> 4;
+  h |= p & (h >> 8);
+  u64 dests = h >> 1;
+
+  // runs closed at the lower-index end: fill toward higher indices
+  g = closers, p = backed;
+  g |= p & (g << 1), p &= p << 1;
+  g |= p & (g << 2), p &= p << 2;
+  g |= p & (g << 4), p &= p << 4;
+  g |= p & (g << 8);
+  run = g & backed;
+  h = pawns & run, p = run;
+  h |= p & (h << 1), p &= p << 1;
+  h |= p & (h << 2), p &= p << 2;
+  h |= p & (h << 4), p &= p << 4;
+  h |= p & (h << 8);
+  dests |= h << 1;
+
+  return dests & row & ~occ;
+}
+
+#define RANK_0_BITS 0x7FFULL           // rank 0: word 0, bits 0-10
+#define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
+
+/* Shield-wall capture squares on ranks 0 and 10 (see edge_row_shield_wall_dests).
+ * Rank 0 lies wholly in word 0 and rank 10 in word 1, so each row is single-word
+ * work. The file edges are ranks 0 and 10 of the rotated board, so callers run
+ * this on both boards and rotate the (sparse) result of the other one across. */
+static inline layer rank_edge_shield_wall_dests(
+    const layer allies,
+    const layer foes,
+    const layer pawns,
+    const layer occ) {
+  u64 backed0 = foes._[0] & (allies._[0] >> 11) & RANK_0_BITS;
+  u64 backed10 = foes._[1] & (allies._[1] << 11) & RANK_10_BITS;
+  layer dests = EMPTY_LAYER;
+  if (__builtin_expect(backed0 != 0, 0)) {
+    dests._[0] = edge_row_shield_wall_dests(
+        backed0, pawns._[0], allies._[0], occ._[0], RANK_0_BITS);
   }
-  u64 t0 = ((r0 << 1) | (r0 >> 1)) & RANK_0_BITS & ~occ._[0];
-  u64 t1 = ((r10 << 1) | (r10 >> 1)) & RANK_10_BITS & ~occ._[1];
-  return (layer){{t0, t1}};
+  if (__builtin_expect(backed10 != 0, 0)) {
+    dests._[1] = edge_row_shield_wall_dests(
+        backed10, pawns._[1], allies._[1], occ._[1], RANK_10_BITS);
+  }
+  return dests;
 }
 
 // Moves each set square through a rotation table (rotate_right or rotate_left).
@@ -240,21 +295,24 @@ static inline layer rotate_squares(layer l, const u8 table[121]) {
   return out;
 }
 
-/* All shield-wall triggers in the orientation of (allies, foes, occ): its own
- * rank edges plus the other orientation's rank edges (this orientation's file
- * edges) rotated across with `to_this`. */
-static inline layer shield_wall_triggers(
+/* All shield-wall capture squares in the orientation of (allies, foes, pawns,
+ * occ): its own rank edges plus the other orientation's rank edges (this
+ * orientation's file edges) rotated across with `to_this`. */
+static inline layer shield_wall_dests(
     const layer allies,
     const layer foes,
+    const layer pawns,
     const layer occ,
     const layer allies_other,
     const layer foes_other,
+    const layer pawns_other,
     const layer occ_other,
     const u8 to_this[121]) {
   return LAYER_OR(
-      rank_edge_shield_triggers(allies, foes, occ),
+      rank_edge_shield_wall_dests(allies, foes, pawns, occ),
       rotate_squares(
-          rank_edge_shield_triggers(allies_other, foes_other, occ_other),
+          rank_edge_shield_wall_dests(
+              allies_other, foes_other, pawns_other, occ_other),
           to_this));
 }
 
@@ -275,12 +333,14 @@ layer black_capture_destinations(const board *b) {
   layer allies = black_capture_allies(b->black, b);
   return LAYER_OR(
       simple_capture_destinations(allies, b->white, occ),
-      shield_wall_triggers(
+      shield_wall_dests(
           allies,
           LAYER_OR(b->white, b->king),
+          b->white,
           occ,
           black_capture_allies(b->black_r, b),
           LAYER_OR(b->white_r, b->king_r),
+          b->white_r,
           board_occ_r(*b),
           rotate_left));
 }
@@ -292,11 +352,13 @@ layer white_capture_destinations(const board *b) {
   layer allies = white_capture_allies(b->white, b->king);
   return LAYER_OR(
       simple_capture_destinations(allies, b->black, occ),
-      shield_wall_triggers(
+      shield_wall_dests(
           allies,
+          b->black,
           b->black,
           occ,
           white_capture_allies(b->white_r, b->king_r),
+          b->black_r,
           b->black_r,
           LAYER_OR(corners, king_board_occ_r(*b)),
           rotate_left));
@@ -307,12 +369,14 @@ layer black_capture_destinations_r(const board *b) {
   layer allies = black_capture_allies(b->black_r, b);
   return LAYER_OR(
       simple_capture_destinations(allies, b->white_r, occ),
-      shield_wall_triggers(
+      shield_wall_dests(
           allies,
           LAYER_OR(b->white_r, b->king_r),
+          b->white_r,
           occ,
           black_capture_allies(b->black, b),
           LAYER_OR(b->white, b->king),
+          b->white,
           board_occ(*b),
           rotate_right));
 }
@@ -324,11 +388,13 @@ layer white_capture_destinations_r(const board *b) {
   layer allies = white_capture_allies(b->white_r, b->king_r);
   return LAYER_OR(
       simple_capture_destinations(allies, b->black_r, occ),
-      shield_wall_triggers(
+      shield_wall_dests(
           allies,
+          b->black_r,
           b->black_r,
           occ,
           white_capture_allies(b->white, b->king),
+          b->black,
           b->black,
           LAYER_OR(corners, king_board_occ(*b)),
           rotate_right));

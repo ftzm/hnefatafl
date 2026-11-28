@@ -666,12 +666,32 @@ TEST test_throne_capture_dest_white_unoccupied(void) {
   return TEST_CAPTURE_DESTINATIONS(board, dests, false);
 }
 
-/* A white shield wall on the file-0 edge that includes the king, backed by
- * black on file 1. Its flanking squares (r2,f0)=22 and (r5,f0)=55 are shield
- * wall triggers for black and must be produced in both orientations: the
+/* A white shield wall on the file-0 edge holding the king and a pawn, backed
+ * by black on file 1 and closed by black at (r5,f0)=55. Landing on (r2,f0)=22
+ * completes it, so 22 must be a capture destination in both orientations: the
  * unrotated layer masks horizontal moves and the rotated layer masks vertical
- * moves, so a trigger missing from either drops those capture moves. */
-TEST test_shield_wall_trigger_with_king_both_orientations(void) {
+ * moves. */
+TEST test_shield_wall_dest_with_king_both_orientations(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  X"
+                    ".  .  .  .  .  .  .  .  .  X  O"
+                    ".  .  .  .  .  .  .  .  .  X  #"
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT(CHECK_INDEX(black_capture_destinations(&b), 22));
+  ASSERT(CHECK_INDEX(rotate_layer_left(black_capture_destinations_r(&b)), 22));
+  PASS();
+}
+
+/* The same wall with its far end (55) open captures nothing, so neither flank
+ * is a capture destination. */
+TEST test_shield_wall_open_end_is_not_dest(void) {
   const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
                     ".  .  .  .  .  .  .  .  .  .  ."
                     ".  .  .  .  .  .  .  .  .  .  ."
@@ -684,12 +704,29 @@ TEST test_shield_wall_trigger_with_king_both_orientations(void) {
                     ".  .  .  .  .  .  .  .  .  .  ."
                     ".  .  .  .  .  .  .  .  .  .  .";
   board b = read_board(inp);
-  layer unrotated = black_capture_destinations(&b);
-  layer rotated = rotate_layer_left(black_capture_destinations_r(&b));
-  ASSERT(CHECK_INDEX(unrotated, 22));
-  ASSERT(CHECK_INDEX(unrotated, 55));
-  ASSERT(CHECK_INDEX(rotated, 22));
-  ASSERT(CHECK_INDEX(rotated, 55));
+  layer dests = black_capture_destinations(&b);
+  ASSERT_FALSE(CHECK_INDEX(dests, 22));
+  ASSERT_FALSE(CHECK_INDEX(dests, 55));
+  PASS();
+}
+
+/* A closed, backed wall consisting only of the king captures nothing (the
+ * king is never captured by a shield wall), so its flank is not a
+ * destination. */
+TEST test_shield_wall_king_only_is_not_dest(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  X"
+                    ".  .  .  .  .  .  .  .  .  X  #"
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  ASSERT_FALSE(CHECK_INDEX(black_capture_destinations(&b), 22));
   PASS();
 }
 
@@ -744,8 +781,10 @@ static bool ref_on(layer l, int r, int f) {
 }
 
 /* Empty squares from which a move sandwiches a foe against an ally in some
- * orthogonal direction, plus empty edge squares that flank a backed foe on the
- * same edge. */
+ * orthogonal direction, plus empty edge squares where a landing piece completes
+ * a shield wall: a run of wall foes along the edge, each backed by an ally on
+ * the inner square, closed at the far end by an ally (allies include the
+ * corners), and holding at least one capturable (simple) foe. */
 static layer ref_capture_destinations(layer allies, layer simple_foes,
                                       layer wall_foes, layer occ) {
   static const int dr[4] = {1, -1, 0, 0}, df[4] = {0, 0, 1, -1};
@@ -764,16 +803,23 @@ static layer ref_capture_destinations(layer allies, layer simple_foes,
   }
   for (int r = 0; r < 11; r++) {
     for (int f = 0; f < 11; f++) {
-      if (!ref_on(wall_foes, r, f))
+      bool edge = r == 0 || r == 10 || f == 0 || f == 10;
+      bool corner = (r == 0 || r == 10) && (f == 0 || f == 10);
+      if (!edge || corner || ref_on(occ, r, f))
         continue;
       int ir = r == 0 ? 1 : r == 10 ? -1 : 0;
-      int ifl = (ir == 0) ? (f == 0 ? 1 : f == 10 ? -1 : 0) : 0;
-      if ((ir == 0 && ifl == 0) || !ref_on(allies, r + ir, f + ifl))
-        continue;
+      int ifl = ir ? 0 : (f == 0 ? 1 : -1);
+      int ar = ir ? 0 : 1, af = ir ? 1 : 0;
       for (int s = -1; s <= 1; s += 2) {
-        int tr = ir ? r : r + s, tf = ir ? f + s : f;
-        if (tr >= 0 && tr <= 10 && tf >= 0 && tf <= 10 && !ref_on(occ, tr, tf))
-          SET_INDEX(out, tr * 11 + tf);
+        int rr = r + s * ar, ff = f + s * af, n = 0;
+        bool backed = true, pawn = false;
+        while (ref_on(wall_foes, rr, ff)) {
+          backed = backed && ref_on(allies, rr + ir, ff + ifl);
+          pawn = pawn || ref_on(simple_foes, rr, ff);
+          n++, rr += s * ar, ff += s * af;
+        }
+        if (n && backed && pawn && ref_on(allies, rr, ff))
+          SET_INDEX(out, r * 11 + f);
       }
     }
   }
@@ -884,7 +930,9 @@ SUITE(capture_suite) {
   RUN_TEST(test_throne_capture_dest_black_unoccupied);
   RUN_TEST(test_throne_capture_dest_white_occupied);
   RUN_TEST(test_throne_capture_dest_white_unoccupied);
-  RUN_TEST(test_shield_wall_trigger_with_king_both_orientations);
+  RUN_TEST(test_shield_wall_dest_with_king_both_orientations);
+  RUN_TEST(test_shield_wall_open_end_is_not_dest);
+  RUN_TEST(test_shield_wall_king_only_is_not_dest);
   RUN_TEST(test_shield_wall_trigger_no_row_wrap);
   RUN_TEST(test_shield_wall_trigger_requires_foe_on_edge);
   RUN_TEST(test_capture_destinations_match_reference);
