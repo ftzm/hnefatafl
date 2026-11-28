@@ -259,6 +259,31 @@ treat "~11%" as "clearly faster, order-of-10%," not a precise figure.
 
 ---
 
+### Exp8 (bonus) — profiling + TT prefetch (investigated, not adopted)
+
+`gprof` (no `perf` in the container) on a depth-5 search flagged `tt_probe` at
+**~50% self-time** (74M calls) — suggesting the transposition-table probe's
+random bucket access was cache-miss-bound. The classic fix is a software
+prefetch of the child's bucket once its (post-capture) hash is known.
+
+Implemented `tt_prefetch()` and inserted it at the 8 main-search recursion sites
+(quiesce never probes — `tt_probe` is only called at the two main-search
+entries). Node counts stayed byte-identical (prefetch is inert), confirming
+correctness. **But it produced no reliable speedup**: depth-5 interleaved ratios
+were 0.98–1.25 (3 of 6 were slowdowns — noise), and a depth-6 run was slightly
+*slower* (0.95).
+
+**Why:** `gprof -pg` instruments every call, so a function called 74M times has
+its share **inflated** by per-call instrumentation overhead — `tt_probe` is not
+actually ~50% in the real build. The TT working set at these depths caches well
+enough that probes aren't miss-bound, so the prefetch only adds instructions.
+**Reverted.** (Prefetch could still help at tournament depths with a much larger
+effective TT; that's a candidate for the user to test with a real time-to-depth
+harness, not a blind commit.)
+
+Lesson recorded for future profiling here: prefer sampling (`perf`) over `-pg`;
+`-pg` flat profiles overstate hot, high-call-count leaf functions.
+
 ## Summary of recommendations
 
 ### Applied this session (committed, each green, portable)
