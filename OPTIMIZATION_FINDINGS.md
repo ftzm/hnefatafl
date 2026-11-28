@@ -181,7 +181,16 @@ making test/score.c's local inline helper chain (`unoccupied*`, `non_capture*`)
 `static inline` too (test-only, not cross-referenced). Full suite green
 (233/233), static lib rebuilds.
 
-_Still to do in Exp4: SIMD `__m128i` for long pure-logical layer chains._
+**SIMD `__m128i` (bench/simdlayer.c):** an 8-op pure-logical chain is ~25%
+faster in SIMD (1.81 vs 2.41 cyc) *when the result is stored*. But in this
+engine almost every mask feeds a `tzcnt`/popcount shortly after, forcing GPR
+residency and a `movq` back that erases the ~0.6 cyc gain. **No broad win** — it
+would need per-chain analysis for small, uncertain payoff; not adopted. The
+calling-convention fix (board_occ) was the real Exp4 win.
+
+Other by-value `board` params checked: `boards_equal` (192 B!) is tests-only,
+`all_*_moves` are FFI entry points (not per-node), `hash_for_board`/validation
+are cold. None are per-node hot, so none converted.
 
 ### Exp5 — capture detection + king-capture checks
 _status: pending_
