@@ -284,6 +284,27 @@ harness, not a blind commit.)
 Lesson recorded for future profiling here: prefer sampling (`perf`) over `-pg`;
 `-pg` flat profiles overstate hot, high-call-count leaf functions.
 
+**Accurate profile (callgrind, instruction counts, depth-4 search).** No single
+function dominates — the engine is well-balanced. Top self-cost (excluding the
+`__memset` below): `search_black` 9.5%, `simple_capture_destinations` 7.5%,
+`gen_shield_wall_triggers` 7.0%, `moves_from_layers` 6.3%, `apply_captures_niave_z`
+4.9%, `king_moves_count` 4.6%, `moves_to_king_impl` 3.3%, `surrounded` 2.7%,
+`corner_paths_2_new` 2.6%. King-mobility functions together ≈ 12%; capture-related
+move-gen (`simple_capture_destinations` + `gen_shield_wall_triggers`) ≈ 14%.
+Cache behaviour is excellent: **LL miss rate ~0%** — this engine is compute-bound,
+not memory-bound, which is the other reason TT prefetch did nothing.
+
+`__memset_avx2` shows as 3.87% of instructions and 23% of writes, but it is
+`tt_create`'s 32 MB zero of a fresh TT, called **per search** by the bench
+harness (12×). A real engine creates the TT once and reuses it, so this is a
+harness artifact, not a per-game cost — not an optimization target.
+
+**Where a motivated human could look next** (all correctness-critical, needs
+care, not done here): the capture-related move-gen pair (~14%) and the
+king-mobility cluster (~12%) are the largest aggregates. There is no quick swap
+left (the fast variants are already the ones in use); gains there would be real
+algorithmic work.
+
 ## Summary of recommendations
 
 ### Applied this session (committed, each green, portable)
