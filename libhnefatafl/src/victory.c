@@ -187,7 +187,10 @@ bool exit_fort(const board *b) {
 }
 
 bool black_victory(const board *b) {
-  return king_capture_check(b) || surrounded(b);
+  // king_captured uses the precomputed surround_masks[] lookup; it is
+  // identical to king_capture_check (verified exhaustively) but avoids the
+  // runtime layer_shift, which matters on this per-node search path.
+  return king_captured(b) || surrounded(b);
 }
 
 bool white_victory(const board *b) {
