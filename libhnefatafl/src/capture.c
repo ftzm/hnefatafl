@@ -232,6 +232,11 @@ layer gen_shield_wall_triggers(
     const layer occ) {
   layer triggers = EMPTY_LAYER;
 
+  // Most positions have no foe on any edge, so no wall can exist.
+  if (IS_EMPTY(LAYER_AND(foes, EDGES))) {
+    return triggers;
+  }
+
   // bottom edge (rank 0), backed from rank 1
   {
     layer edges = LAYER_AND(LAYER_AND(foes, rank_0_mask), LAYER_SHIFTR(allies, 11));
