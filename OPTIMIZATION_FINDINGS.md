@@ -227,10 +227,65 @@ could be a 121-entry function-pointer table, but that trades a predictable
 jump-table for an indirect call — likely a wash and less safe. Not pursued.)
 
 ### Exp6 — move extraction (bit iteration)
-_status: pending_
+_status: done — already optimal; effort redirected to end-to-end validation._
+
+`moves_from_layers` recomputes each destination's origin with an `lzcnt`/`tzcnt`
+chain. The code comment (move.c:124–129) records that the author already
+benchmarked the alternative (iterate movers, partition destinations) and found
+it *slower* — the per-destination `lzcnt` wins. Confirmed by reading; no change.
+
+Instead I used the remaining time to **validate the two committed wins
+end-to-end** (below), which is more valuable than chasing a path the author
+already tuned.
+
+### End-to-end validation (the two committed wins together)
+
+`bench/searchnps.c` runs fixed-depth-5 searches (deterministic node counts) on
+opening + midgame, both colours, and reports wall time. Comparing this branch's
+HEAD (both wins) against the pre-optimization commit (`bb14092`) in a clean
+worktree, **interleaved H/B/H/B to cancel machine drift**:
+
+- Node counts **byte-identical** across baseline and optimized (8.0M, 3.0M,
+  12.2M, 1.5M) → the optimizations change *speed only*, not search behavior.
+- Interleaved total-time ratios (baseline/optimized) over 6 runs: 1.17, 0.98,
+  1.12, 1.12, 1.25, 1.07 → **mean ≈ 1.11, ~11% faster overall.**
+- Largest gains on midgame positions (more per-node victory checks, so the
+  king-capture swap bites hardest): midgame-black consistently ~15–24% faster.
+
+Caveat: this is a shared cloud VM with no frequency control; single-run totals
+vary ±10%, which is why the comparison is interleaved and reported as a ratio.
+One of six runs inverted (noise). The win is real and consistently positive, but
+treat "~11%" as "clearly faster, order-of-10%," not a precise figure.
 
 ---
 
 ## Summary of recommendations
 
-_(filled in as evidence accrues)_
+### Applied this session (committed, each green, portable)
+1. **Inline the `board_occ` family** (`perf(board)`): they were `inline` in a
+   `.c`, so cross-TU callers passed the 96 B board by value. Header `static
+   inline` → 4.05→1.26 cyc/call, 45 sites, zero call-site edits.
+2. **Hot-path king-capture uses the table lookup** (`perf(victory)`):
+   `black_victory` now calls `king_captured` (precomputed `surround_masks[]`)
+   instead of `king_capture_check` (runtime `layer_shift`) — identical result,
+   ~13% faster on a per-node check.
+
+Together: **~11% faster fixed-depth search**, identical node counts.
+
+### Settled questions (no change — and why)
+- **Rotated `_r` layers: keep them.** They buy ~10 cyc/node file-gen for ~1.5
+  cyc/node maintenance (~7:1). The HQ "byteswap" chess trick does not port to an
+  11-wide, two-word board (16–36× slower per-file). (Exp1, Exp3)
+- **Copy-make: keep it.** Make/unmake is ~20% slower here — the 96 B board is
+  small enough that copying beats undo bookkeeping and pipelines better. (Exp2)
+- **No broad `__m128i` win** — gains are erased once a mask is bit-scanned. (Exp4)
+- **Capture application already tight** — shield wall is switch-guarded to
+  near-zero for interior moves. (Exp5)
+- **Move extraction already optimal** — author pre-tuned; confirmed. (Exp6)
+
+### Candidate for the user to decide (not done — risk/scope or a judgment call)
+- **Kogge-Stone file generation to drop `_r`** (bench/fileray.c shows it's the
+  only viable rotation-free method, ~3× per-call cost). Net on this fast-PEXT
+  box it is a *speed regression*, but on AMD Zen≤2 + cache-bound deep search the
+  smaller 48 B board and PEXT-free file path could win. It is the full `move.c`
+  rewrite CLAUDE.md warns of — a portability/memory play, the user's call.
