@@ -479,6 +479,44 @@ void *timer_thread(void *arg) {
 //   return {result_move, result_board, res, new_r};
 // }
 
+/* Index of the first maximum of scores[start..end). Matches a scalar scan that
+ * starts at `start` and moves on only for a strictly greater score, so ties go
+ * to the lowest index. Vectorised because move ordering runs this once per
+ * searched move over the remaining ~100 candidates. */
+static inline int first_max_index(const i32 *scores, int start, int end) {
+  int j = start;
+  i32 max = scores[start];
+  if (end - start >= 16) {
+    __m256i vmax = _mm256_set1_epi32(INT_MIN);
+    for (; j + 8 <= end; j += 8) {
+      vmax = _mm256_max_epi32(
+          vmax, _mm256_loadu_si256((const __m256i *)(scores + j)));
+    }
+    __m128i m = _mm_max_epi32(
+        _mm256_castsi256_si128(vmax), _mm256_extracti128_si256(vmax, 1));
+    m = _mm_max_epi32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(1, 0, 3, 2)));
+    m = _mm_max_epi32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(2, 3, 0, 1)));
+    max = _mm_cvtsi128_si32(m);
+  }
+  for (; j < end; j++) {
+    if (scores[j] > max)
+      max = scores[j];
+  }
+  __m256i target = _mm256_set1_epi32(max);
+  for (j = start; j + 8 <= end; j += 8) {
+    __m256i eq = _mm256_cmpeq_epi32(
+        _mm256_loadu_si256((const __m256i *)(scores + j)), target);
+    int mask = _mm256_movemask_ps(_mm256_castsi256_ps(eq));
+    if (mask)
+      return j + __builtin_ctz(mask);
+  }
+  for (; j < end; j++) {
+    if (scores[j] == max)
+      return j;
+  }
+  __builtin_unreachable();
+}
+
 inline void update_pv(pv *pv_data, int ply, move m) {
   pv_data->pv_table[ply][ply] = m;
 
@@ -2204,11 +2242,7 @@ i32 search_black(
       continue;
 
     // Selection sort: find best-scoring remaining move
-    int best = i;
-    for (int j = i + 1; j < total; j++) {
-      if (move_scores[j] > move_scores[best])
-        best = j;
-    }
+    int best = first_max_index(move_scores, i, total);
     if (best != i) {
       move tmp_m = ms[i];
       ms[i] = ms[best];
