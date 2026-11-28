@@ -211,6 +211,12 @@ layer simple_capture_destinations(
  * Shield-wall captures only fire when the mover lands on such a flank square
  * (see shield_wall_black/white).
  *
+ * These are candidates, not captures. Only the foe next to the flank square is
+ * checked; a capture also needs every foe in the run backed and the far end of
+ * the run closed by an ally or a corner, which the full shield-wall check
+ * decides on landing. The layer can therefore contain squares that capture
+ * nothing, but never misses a square that does.
+ *
  * Only ranks are handled: rank 0 lies wholly in word 0 and rank 10 in word 1,
  * so every step is a single-word op. The file edges are ranks 0 and 10 of the
  * rotated board, so callers run this on both boards and rotate the (sparse)

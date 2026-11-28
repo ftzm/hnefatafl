@@ -76,7 +76,8 @@ static board random_board(void) {
 int main(void) {
   static const int DR[4] = {1, -1, 0, 0}, DF[4] = {0, 0, 1, -1};
   long moves = 0, capturing = 0, wall_capturing = 0, miss = 0, wall_miss = 0,
-       candidates = 0, false_pos = 0;
+       candidates = 0, false_pos = 0, fp_simple = 0, fp_simple_king = 0,
+       fp_trigger = 0;
   for (int n = 0; n < 60000; n++) {
     board b = random_board();
     bool black = rnd() & 1;
@@ -133,6 +134,23 @@ int main(void) {
             }
           } else if (in) {
             false_pos++;
+            // Attribute: is the destination a simple-capture candidate, or
+            // only a shield-wall trigger?
+            layer hostile_throne = CHECK_INDEX(b.king, 60) ? EMPTY_LAYER : throne;
+            layer allies =
+                black ? LAYER_OR(LAYER_OR(b.black, corners), hostile_throne)
+                      : LAYER_OR(LAYER_OR(LAYER_OR(b.white, b.king), corners),
+                                 throne);
+            layer occ = black ? board_occ(b)
+                              : LAYER_OR(corners, king_board_occ(b));
+            layer simple = simple_capture_destinations(
+                allies, black ? b.white : b.black, occ);
+            if (CHECK_INDEX(simple, t)) {
+              fp_simple++;
+              if (c == 'K') fp_simple_king++;
+            } else {
+              fp_trigger++;
+            }
           }
         }
       }
@@ -142,5 +160,8 @@ int main(void) {
          "%ld) | candidates=%ld false_positives=%ld\n",
          moves, capturing, wall_capturing, miss, wall_miss, candidates,
          false_pos);
+  printf("false positives: from simple-capture candidates=%ld (king mover %ld), "
+         "trigger-only=%ld\n",
+         fp_simple, fp_simple_king, fp_trigger);
   return miss != 0;
 }
