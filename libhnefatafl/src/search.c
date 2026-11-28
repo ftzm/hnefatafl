@@ -2237,10 +2237,6 @@ i32 search_black(
 
   // iterate
   for (int i = 0; i < total; i++) {
-    // Skip TT move (already searched)
-    if (ms[i].orig == tt_move.orig && ms[i].dest == tt_move.dest)
-      continue;
-
     // Selection sort: find best-scoring remaining move
     int best = first_max_index(move_scores, i, total);
     if (best != i) {
@@ -2251,6 +2247,11 @@ i32 search_black(
       move_scores[i] = move_scores[best];
       move_scores[best] = tmp_s;
     }
+
+    // Skip the TT move, which was already searched. This must follow the
+    // selection: the check applies to the move about to be searched.
+    if (ms[i].orig == tt_move.orig && ms[i].dest == tt_move.dest)
+      continue;
 
     u8 orig = ms[i].orig;
     u8 dest = ms[i].dest;
