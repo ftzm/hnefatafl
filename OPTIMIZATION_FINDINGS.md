@@ -153,8 +153,35 @@ TT-adjacent state all halve) matters more than the +10 cyc/node. Kogge-Stone
 also removes the file path's PEXT dependence entirely. This is a
 portability/memory play, not a speed play, and it is the user's call.
 
-### Exp4 — layer logical ops: scalar 2×u64 vs `__m128i`
-_status: pending_
+### Exp4 — calling convention + layer logical ops
+_status: in progress. **First committed win.**_
+
+**Win found and applied: inline the `board_occ` family.** They were marked
+`inline` but *defined in `board.c`*, so with no LTO every one of the **45
+cross-TU call sites** (move.c, capture.c, search.c, score.c, …) emitted a real
+call that passed the whole `board` **by value** — a 96 B struct, passed in
+memory per the SysV ABI. The author even left a `// todo: take reference`.
+
+Measured (`bench/occptr.c`):
+
+| board_occ call | cyc |
+|---|---:|
+| cross-TU, by value (before) | 4.05 |
+| by pointer (`const board *`) | 1.78 |
+| **inlined (after)** | **1.26** |
+
+Moving the four definitions (`board_occ`, `board_occ_r`, `king_board_occ`,
+`king_board_occ_r`) into `board.h` as `static inline` removes the call and the
+copy at every site, **with zero call-site edits** — 4.05 → 1.26 cyc. Fully
+portable (no ISA dependence). Called 2–6×/node, so ≈ 6–17 cyc/node saved.
+
+Linkage note: `corners` is `static const`, so an *external* inline can't
+reference it (C99 6.7.4); `static inline` is required, which in turn required
+making test/score.c's local inline helper chain (`unoccupied*`, `non_capture*`)
+`static inline` too (test-only, not cross-referenced). Full suite green
+(233/233), static lib rebuilds.
+
+_Still to do in Exp4: SIMD `__m128i` for long pure-logical layer chains._
 
 ### Exp5 — capture detection + king-capture checks
 _status: pending_
