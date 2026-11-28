@@ -666,6 +666,33 @@ TEST test_throne_capture_dest_white_unoccupied(void) {
   return TEST_CAPTURE_DESTINATIONS(board, dests, false);
 }
 
+/* A white shield wall on the file-0 edge that includes the king, backed by
+ * black on file 1. Its flanking squares (r2,f0)=22 and (r5,f0)=55 are shield
+ * wall triggers for black and must be produced in both orientations: the
+ * unrotated layer masks horizontal moves and the rotated layer masks vertical
+ * moves, so a trigger missing from either drops those capture moves. */
+TEST test_shield_wall_trigger_with_king_both_orientations(void) {
+  const char *inp = ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  X  O"
+                    ".  .  .  .  .  .  .  .  .  X  #"
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  ."
+                    ".  .  .  .  .  .  .  .  .  .  .";
+  board b = read_board(inp);
+  layer unrotated = black_capture_destinations(&b);
+  layer rotated = rotate_layer_left(black_capture_destinations_r(&b));
+  ASSERT(CHECK_INDEX(unrotated, 22));
+  ASSERT(CHECK_INDEX(unrotated, 55));
+  ASSERT(CHECK_INDEX(rotated, 22));
+  ASSERT(CHECK_INDEX(rotated, 55));
+  PASS();
+}
+
 SUITE(capture_suite) {
   RUN_TEST(test_capture_s_m);
   RUN_TEST(test_capture_s_left);
@@ -685,4 +712,5 @@ SUITE(capture_suite) {
   RUN_TEST(test_throne_capture_dest_black_unoccupied);
   RUN_TEST(test_throne_capture_dest_white_occupied);
   RUN_TEST(test_throne_capture_dest_white_unoccupied);
+  RUN_TEST(test_shield_wall_trigger_with_king_both_orientations);
 }

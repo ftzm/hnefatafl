@@ -293,7 +293,7 @@ layer black_capture_destinations_r(const board *b) {
   }
   return LAYER_OR(
       simple_capture_destinations(allies, b->white_r, occ),
-      gen_shield_wall_triggers(allies, LAYER_OR(b->white_r, b->king), occ));
+      gen_shield_wall_triggers(allies, LAYER_OR(b->white_r, b->king_r), occ));
 }
 
 /* This includes the throne so it can be used with the king; pawns must remove
