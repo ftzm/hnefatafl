@@ -16,13 +16,30 @@ int boards_equal(board a, board b);
 compact_board to_compact(const board *b);
 board from_compact(compact_board *b);
 
-layer board_occ(board b);
+/* Occupancy layers. Defined inline in the header so cross-TU callers avoid a
+ * 96 B pass-by-value of the board (the struct is passed in memory per the SysV
+ * ABI); corners are included as permanent blockers, the throne deliberately is
+ * not. */
+static inline layer board_occ(board b) {
+  return (layer){{b.black._[0] | b.white._[0] | b.king._[0] | corners._[0],
+                  b.black._[1] | b.white._[1] | b.king._[1] | corners._[1]}};
+}
 
-layer board_occ_r(board b);
+static inline layer board_occ_r(board b) {
+  return (layer){
+      {b.black_r._[0] | b.white_r._[0] | b.king_r._[0] | corners._[0],
+       b.black_r._[1] | b.white_r._[1] | b.king_r._[1] | corners._[1]}};
+}
 
-layer king_board_occ(board b);
+static inline layer king_board_occ(board b) {
+  return (layer){{b.black._[0] | b.white._[0] | b.king._[0],
+                  b.black._[1] | b.white._[1] | b.king._[1]}};
+}
 
-layer king_board_occ_r(board b);
+static inline layer king_board_occ_r(board b) {
+  return (layer){{b.black_r._[0] | b.white_r._[0] | b.king_r._[0],
+                  b.black_r._[1] | b.white_r._[1] | b.king_r._[1]}};
+}
 
 int black_pawn_count(const board *b);
 

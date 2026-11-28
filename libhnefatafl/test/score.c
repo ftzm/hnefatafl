@@ -96,39 +96,39 @@ void score_evaluations_print_cb(FILE *f, const void *instance, void *env) {
 
 // -----------------------------------------------------------------------------
 
-inline layer unoccupied(const board *b) {
+static inline layer unoccupied(const board *b) {
   layer res = LAYER_NEG(board_occ(*b));
   res._[1] &= UPPER_HALF_MASK;
   return res;
 }
 
-inline layer unoccupied_r(const board *b) {
+static inline layer unoccupied_r(const board *b) {
   layer res = LAYER_NEG(board_occ_r(*b));
   res._[1] &= UPPER_HALF_MASK;
   return res;
 }
 
-inline layer unoccupied_king(const board *b) {
+static inline layer unoccupied_king(const board *b) {
   layer res = LAYER_NEG(king_board_occ(*b));
   res._[1] &= UPPER_HALF_MASK;
   return res;
 }
 
-inline layer unoccupied_king_r(const board *b) {
+static inline layer unoccupied_king_r(const board *b) {
   layer res = LAYER_NEG(king_board_occ(*b));
   res._[1] &= UPPER_HALF_MASK;
   return res;
 }
 
-inline layer non_capture(board *b, const layer *captures) {
+static inline layer non_capture(board *b, const layer *captures) {
   return LAYER_XOR(unoccupied(b), (*captures));
 }
 
-inline layer non_capture_r(board *b, const layer *captures) {
+static inline layer non_capture_r(board *b, const layer *captures) {
   return LAYER_XOR(unoccupied_r(b), (*captures));
 }
 
-inline layer non_capture_king_r(board *b, const layer *captures) {
+static inline layer non_capture_king_r(board *b, const layer *captures) {
   return LAYER_XOR(unoccupied_king_r(b), (*captures));
 }
 
