@@ -349,6 +349,37 @@ static inline layer shield_wall_dests(
   return dests;
 }
 
+/* Shield-wall capture squares in both orientations at once. Each
+ * orientation's rank edges are computed once: they are in place in that
+ * orientation's layer and rotated into the other's, where they are file edges.
+ * Equivalent to shield_wall_dests for each orientation, at half the row work.
+ */
+static inline void shield_wall_dests_both(
+    const layer allies,
+    const layer foes,
+    const layer pawns,
+    const layer occ,
+    const layer allies_r,
+    const layer foes_r,
+    const layer pawns_r,
+    const layer occ_r,
+    layer *dests,
+    layer *dests_r) {
+  const layer ranks = rank_edge_shield_wall_dests(allies, foes, pawns, occ);
+  const layer files =
+      rank_edge_shield_wall_dests(allies_r, foes_r, pawns_r, occ_r);
+  layer d = ranks;
+  layer d_r = files;
+  if (__builtin_expect((files._[0] | files._[1]) != 0, 0)) {
+    d = LAYER_OR(d, rotate_squares(files, rotate_left));
+  }
+  if (__builtin_expect((ranks._[0] | ranks._[1]) != 0, 0)) {
+    d_r = LAYER_OR(d_r, rotate_squares(ranks, rotate_right));
+  }
+  *dests = d;
+  *dests_r = d_r;
+}
+
 static inline layer black_capture_allies(layer black, const board *b) {
   layer allies = LAYER_OR(black, corners);
   if (!CHECK_INDEX(b->king, 60)) {
@@ -431,6 +462,64 @@ layer white_capture_destinations_r(const board *b) {
           b->black,
           LAYER_OR(corners, king_board_occ(*b)),
           rotate_right));
+}
+
+/* black_capture_destinations and black_capture_destinations_r in one call,
+ * sharing the occupancy and shield-wall row work between the orientations. */
+void black_capture_destinations_both(
+    const board *b,
+    layer *dests,
+    layer *dests_r) {
+  const layer occ = board_occ(*b);
+  const layer occ_r = board_occ_r(*b);
+  const layer allies = black_capture_allies(b->black, b);
+  const layer allies_r = black_capture_allies(b->black_r, b);
+  layer walls, walls_r;
+  shield_wall_dests_both(
+      allies,
+      LAYER_OR(b->white, b->king),
+      b->white,
+      occ,
+      allies_r,
+      LAYER_OR(b->white_r, b->king_r),
+      b->white_r,
+      occ_r,
+      &walls,
+      &walls_r);
+  *dests = LAYER_OR(simple_capture_destinations(allies, b->white, occ), walls);
+  *dests_r = LAYER_OR(
+      simple_capture_destinations(allies_r, b->white_r, occ_r),
+      walls_r);
+}
+
+/* white_capture_destinations and white_capture_destinations_r in one call,
+ * sharing the occupancy and shield-wall row work between the orientations.
+ * Like those, this includes the throne so it can be used with the king; pawns
+ * must remove it before calculating destinations */
+void white_capture_destinations_both(
+    const board *b,
+    layer *dests,
+    layer *dests_r) {
+  const layer occ = LAYER_OR(corners, king_board_occ(*b));
+  const layer occ_r = LAYER_OR(corners, king_board_occ_r(*b));
+  const layer allies = white_capture_allies(b->white, b->king);
+  const layer allies_r = white_capture_allies(b->white_r, b->king_r);
+  layer walls, walls_r;
+  shield_wall_dests_both(
+      allies,
+      b->black,
+      b->black,
+      occ,
+      allies_r,
+      b->black_r,
+      b->black_r,
+      occ_r,
+      &walls,
+      &walls_r);
+  *dests = LAYER_OR(simple_capture_destinations(allies, b->black, occ), walls);
+  *dests_r = LAYER_OR(
+      simple_capture_destinations(allies_r, b->black_r, occ_r),
+      walls_r);
 }
 
 //******************************************************************************

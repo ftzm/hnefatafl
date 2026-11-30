@@ -919,6 +919,16 @@ TEST test_capture_destinations_match_reference(void) {
     ASSERT(LAYERS_EQUAL(
         board_bits(white_capture_destinations_r(&b)),
         rotate_layer_right(white_expected)));
+
+    layer both, both_r;
+    black_capture_destinations_both(&b, &both, &both_r);
+    ASSERT(LAYERS_EQUAL(board_bits(both), black_expected));
+    ASSERT(
+        LAYERS_EQUAL(board_bits(both_r), rotate_layer_right(black_expected)));
+    white_capture_destinations_both(&b, &both, &both_r);
+    ASSERT(LAYERS_EQUAL(board_bits(both), white_expected));
+    ASSERT(
+        LAYERS_EQUAL(board_bits(both_r), rotate_layer_right(white_expected)));
   }
   PASS();
 }
