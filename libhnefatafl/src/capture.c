@@ -207,59 +207,77 @@ layer simple_capture_destinations(
 #define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
 
 /* Shield-wall capture squares on one edge row: the empty squares where a
- * landing piece completes a capturable shield wall. Bits are in place in the
- * word holding the row; `backers` is the friendly inner row shifted onto it.
+ * landing piece completes a capturable shield wall. The row is bits
+ * shift..shift+10 of the word holding it, and the result is in place there.
  *
- * Seen from the landing square, a wall is a contiguous run of foes along the
- * edge, every one backed by a friendly piece on the inner row, closed at the
- * far end by a friendly piece or a corner (`allies` includes the corners), and
+ * Seen from the closing end, a wall is a contiguous run of foes along the
+ * edge, every one backed by a friendly piece on the inner row, closed by a
+ * friendly piece or a corner (`closers`, which includes the corners), and
  * holding at least one pawn (the king takes part in a wall but is never
- * captured). Each direction is two occluded fills along the row: from the
- * closers through backed foes, which marks backed foes whose run reaches a
- * closer, then from the pawns within those, which keeps only runs with a pawn.
- * The landing square is the empty square just before such a run. Runs are at
- * most nine squares, so four doubling steps cover them.
+ * captured). From each closer next to a backed foe, one ray per direction runs
+ * through the backed foes to the first square that is not one; that square is
+ * the landing square, and the ray must overlap the pawns. A corner always ends
+ * the ray inside the row because corners are never foes.
  *
  * `backed` (foes on the row with a friendly piece behind them) is computed by
  * the caller, which skips this call when it is empty -- the usual case. */
 static u64 edge_row_shield_wall_dests(
-    u64 backed,
-    u64 pawns,
-    u64 allies,
-    u64 occ,
-    u64 row) {
-  const u64 closers = allies & row;
-  u64 g, p, run, h;
+    u64 backed_word,
+    u64 pawns_word,
+    u64 allies_word,
+    u64 occ_word,
+    int shift) {
+  static const u16 lowers[11] = {
+      0b00000000000,
+      0b00000000001,
+      0b00000000011,
+      0b00000000111,
+      0b00000001111,
+      0b00000011111,
+      0b00000111111,
+      0b00001111111,
+      0b00011111111,
+      0b00111111111,
+      0b01111111111,
+  };
+  static const u16 uppers[11] = {
+      0b11111111110,
+      0b11111111100,
+      0b11111111000,
+      0b11111110000,
+      0b11111100000,
+      0b11111000000,
+      0b11110000000,
+      0b11100000000,
+      0b11000000000,
+      0b10000000000,
+      0b00000000000,
+  };
+  const u16 backed = (backed_word >> shift) & 0x7FF;
+  const u16 pawns = (pawns_word >> shift) & 0x7FF;
+  const u16 closers = (allies_word >> shift) & 0x7FF;
+  const u16 occ = (occ_word >> shift) & 0x7FF;
+  const u16 stops = ~backed & 0x7FF;
+  u16 starts = closers & ((backed << 1) | (backed >> 1));
+  u16 dests = 0;
+  while (starts) {
+    const int c = __builtin_ctz(starts);
+    starts &= starts - 1;
 
-  // runs closed at the higher-index end: fill toward lower indices
-  g = closers, p = backed;
-  g |= p & (g >> 1), p &= p >> 1;
-  g |= p & (g >> 2), p &= p >> 2;
-  g |= p & (g >> 4), p &= p >> 4;
-  g |= p & (g >> 8);
-  run = g & backed;
-  h = pawns & run, p = run;
-  h |= p & (h >> 1), p &= p >> 1;
-  h |= p & (h >> 2), p &= p >> 2;
-  h |= p & (h >> 4), p &= p >> 4;
-  h |= p & (h >> 8);
-  u64 dests = h >> 1;
+    // ray toward higher indices: stop at the lowest stop above c
+    const u16 hi = stops & uppers[c];
+    const u16 stop_hi = hi & -hi;
+    const u16 ray_hi = (u16)(stop_hi - 1) & uppers[c];
+    dests |= (ray_hi & pawns) ? stop_hi : 0;
 
-  // runs closed at the lower-index end: fill toward higher indices
-  g = closers, p = backed;
-  g |= p & (g << 1), p &= p << 1;
-  g |= p & (g << 2), p &= p << 2;
-  g |= p & (g << 4), p &= p << 4;
-  g |= p & (g << 8);
-  run = g & backed;
-  h = pawns & run, p = run;
-  h |= p & (h << 1), p &= p << 1;
-  h |= p & (h << 2), p &= p << 2;
-  h |= p & (h << 4), p &= p << 4;
-  h |= p & (h << 8);
-  dests |= h << 1;
-
-  return dests & row & ~occ;
+    // ray toward lower indices: stop at the highest stop below c
+    const u16 lo = stops & lowers[c];
+    const u16 upto = 0xFFFF >> __lzcnt16(lo);
+    const u16 stop_lo = upto & ~(upto >> 1);
+    const u16 ray_lo = lowers[c] & ~upto;
+    dests |= (ray_lo & pawns) ? stop_lo : 0;
+  }
+  return (u64)(u16)(dests & ~occ) << shift;
 }
 
 #define RANK_0_BITS 0x7FFULL          // rank 0: word 0, bits 0-10
@@ -284,7 +302,7 @@ static inline layer rank_edge_shield_wall_dests(
         pawns._[0],
         allies._[0],
         occ._[0],
-        RANK_0_BITS);
+        0);
   }
   if (__builtin_expect(backed10 != 0, 0)) {
     dests._[1] = edge_row_shield_wall_dests(
@@ -292,7 +310,7 @@ static inline layer rank_edge_shield_wall_dests(
         pawns._[1],
         allies._[1],
         occ._[1],
-        RANK_10_BITS);
+        46);
   }
   return dests;
 }
