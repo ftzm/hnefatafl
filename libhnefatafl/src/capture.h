@@ -17,6 +17,14 @@ layer black_capture_destinations(const board *b);
 layer white_capture_destinations(const board *b);
 layer black_capture_destinations_r(const board *b);
 layer white_capture_destinations_r(const board *b);
+void black_capture_destinations_both(
+    const board *b,
+    layer *dests,
+    layer *dests_r);
+void white_capture_destinations_both(
+    const board *b,
+    layer *dests,
+    layer *dests_r);
 
 u8 apply_captures_niave(
     const layer friends,

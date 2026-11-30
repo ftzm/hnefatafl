@@ -16,6 +16,12 @@ inline layer move_as_layer(move m) {
   return l;
 }
 
+/* Upper bound on one side's moves in any position. Along a row or column,
+ * each empty square is reachable from at most one friendly piece on each
+ * side, so a line holding k >= 2 friendly pieces gives at most 2 * (11 - k)
+ * <= 18 moves and a line holding one gives at most 10; 22 lines give 396. */
+#define MAX_MOVES 396
+
 int cmp_moves(const move *a, const move *b);
 
 #define MOVES_EQUAL(a, b) (a.orig == b.orig && a.dest == b.dest)

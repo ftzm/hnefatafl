@@ -203,108 +203,323 @@ layer simple_capture_destinations(
        (north._[1] | south._[1] | east._[1] | west._[1]) & (~occ._[1])}};
 }
 
-/* Generate a layer of locations which, when landed upon, _may_
-trigger shield wall captures.
+#define RANK_0_BITS 0x7FFULL          // rank 0: word 0, bits 0-10
+#define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
 
-Specifically, this generates a layer of open squares at the edge which
-are adjacent to foe pieces , which themselves are adjacent to an
-opposing pieces in the inner row.
+/* Shield-wall capture squares on one edge row: the empty squares where a
+ * landing piece completes a capturable shield wall. The row is bits
+ * shift..shift+10 of the word holding it, and the result is in place there.
+ *
+ * Seen from the closing end, a wall is a contiguous run of foes along the
+ * edge, every one backed by a friendly piece on the inner row, closed by a
+ * friendly piece or a corner (`closers`, which includes the corners), and
+ * holding at least one pawn (the king takes part in a wall but is never
+ * captured). From each closer next to a backed foe, one ray per direction runs
+ * through the backed foes to the first square that is not one; that square is
+ * the landing square, and the ray must overlap the pawns. A corner always ends
+ * the ray inside the row because corners are never foes.
+ *
+ * `backed` (foes on the row with a friendly piece behind them) is computed by
+ * the caller, which skips this call when it is empty -- the usual case. */
+static u64 edge_row_shield_wall_dests(
+    u64 backed_word,
+    u64 pawns_word,
+    u64 allies_word,
+    u64 occ_word,
+    int shift) {
+  static const u16 lowers[11] = {
+      0b00000000000,
+      0b00000000001,
+      0b00000000011,
+      0b00000000111,
+      0b00000001111,
+      0b00000011111,
+      0b00000111111,
+      0b00001111111,
+      0b00011111111,
+      0b00111111111,
+      0b01111111111,
+  };
+  static const u16 uppers[11] = {
+      0b11111111110,
+      0b11111111100,
+      0b11111111000,
+      0b11111110000,
+      0b11111100000,
+      0b11111000000,
+      0b11110000000,
+      0b11100000000,
+      0b11000000000,
+      0b10000000000,
+      0b00000000000,
+  };
+  const u16 backed = (backed_word >> shift) & 0x7FF;
+  const u16 pawns = (pawns_word >> shift) & 0x7FF;
+  const u16 closers = (allies_word >> shift) & 0x7FF;
+  const u16 occ = (occ_word >> shift) & 0x7FF;
+  const u16 stops = ~backed & 0x7FF;
+  u16 starts = closers & ((backed << 1) | (backed >> 1));
+  u16 dests = 0;
+  while (starts) {
+    const int c = __builtin_ctz(starts);
+    starts &= starts - 1;
 
-The idea is not to be perfectly accurate, but rather to rule out a
-majority of ineligible edge positions via a relatively cheap "bulk"
-computation, so that not every move to an edge position need do a full
-shield wall check. As such, the resulting layer may contain false
-positives, but may not contain false negatives, as the latter would
-never be checked and thus go undiscovered.
-*/
-layer gen_shield_wall_triggers(
+    // ray toward higher indices: stop at the lowest stop above c
+    const u16 hi = stops & uppers[c];
+    const u16 stop_hi = hi & -hi;
+    const u16 ray_hi = (u16)(stop_hi - 1) & uppers[c];
+    dests |= (ray_hi & pawns) ? stop_hi : 0;
+
+    // ray toward lower indices: stop at the highest stop below c
+    const u16 lo = stops & lowers[c];
+    const u16 upto = 0xFFFF >> __lzcnt16(lo);
+    const u16 stop_lo = upto & ~(upto >> 1);
+    const u16 ray_lo = lowers[c] & ~upto;
+    dests |= (ray_lo & pawns) ? stop_lo : 0;
+  }
+  return (u64)(u16)(dests & ~occ) << shift;
+}
+
+#define RANK_0_BITS 0x7FFULL          // rank 0: word 0, bits 0-10
+#define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
+
+/* Shield-wall capture squares on ranks 0 and 10 (see
+ * edge_row_shield_wall_dests). Rank 0 lies wholly in word 0 and rank 10 in word
+ * 1, so each row is single-word work. The file edges are ranks 0 and 10 of the
+ * rotated board, so callers run this on both boards and rotate the (sparse)
+ * result of the other one across. */
+static inline layer rank_edge_shield_wall_dests(
     const layer allies,
     const layer foes,
+    const layer pawns,
     const layer occ) {
-  layer triggers = EMPTY_LAYER;
-  layer open = LAYER_NOT(occ);
-
-  // north
-  {
-    u64 edges = foes._[1] & (allies._[1] << 11);
-    u64 left = (edges << 1);
-    u64 right = (edges >> 1);
-    triggers._[1] |= left | right;
+  u64 backed0 = foes._[0] & (allies._[0] >> 11) & RANK_0_BITS;
+  u64 backed10 = foes._[1] & (allies._[1] << 11) & RANK_10_BITS;
+  layer dests = EMPTY_LAYER;
+  if (__builtin_expect(backed0 != 0, 0)) {
+    dests._[0] = edge_row_shield_wall_dests(
+        backed0,
+        pawns._[0],
+        allies._[0],
+        occ._[0],
+        0);
   }
-
-  // south
-  {
-    u64 edges = foes._[0] & (allies._[0] >> 11);
-    u64 left = (edges << 1);
-    u64 right = (edges >> 1);
-    triggers._[0] |= left | right;
+  if (__builtin_expect(backed10 != 0, 0)) {
+    dests._[1] = edge_row_shield_wall_dests(
+        backed10,
+        pawns._[1],
+        allies._[1],
+        occ._[1],
+        46);
   }
+  return dests;
+}
 
-  // east
-  {
-    layer edges = LAYER_AND(foes, LAYER_SHIFTR(allies, 1));
-    layer up = LAYER_SHIFTL_SHORT(edges, 11);
-    layer down = LAYER_SHIFTR(edges, 11);
-    triggers = LAYER_OR(triggers, LAYER_OR(up, down));
+// Moves each set square through a rotation table (rotate_right or rotate_left).
+static inline layer rotate_squares(layer l, const u8 table[121]) {
+  layer out = EMPTY_LAYER;
+  MAP_INDICES(l, SET_INDEX(out, table[i]));
+  return out;
+}
+
+/* All shield-wall capture squares in the orientation of (allies, foes, pawns,
+ * occ): its own rank edges plus the other orientation's rank edges (this
+ * orientation's file edges) rotated across with `to_this`. The rotation runs
+ * only when the other orientation has a destination, which is rare; the
+ * explicit guard also keeps it off the callers' common path. */
+static inline layer shield_wall_dests(
+    const layer allies,
+    const layer foes,
+    const layer pawns,
+    const layer occ,
+    const layer allies_other,
+    const layer foes_other,
+    const layer pawns_other,
+    const layer occ_other,
+    const u8 to_this[121]) {
+  layer dests = rank_edge_shield_wall_dests(allies, foes, pawns, occ);
+  const layer other = rank_edge_shield_wall_dests(
+      allies_other,
+      foes_other,
+      pawns_other,
+      occ_other);
+  if (__builtin_expect((other._[0] | other._[1]) != 0, 0)) {
+    dests = LAYER_OR(dests, rotate_squares(other, to_this));
   }
+  return dests;
+}
 
-  // west
-  {
-    layer edges = LAYER_AND(foes, LAYER_SHIFTL_SHORT(allies, 1));
-    layer up = LAYER_SHIFTL_SHORT(edges, 11);
-    layer down = LAYER_SHIFTR(edges, 11);
-    triggers = LAYER_OR(triggers, LAYER_OR(up, down));
+/* Shield-wall capture squares in both orientations at once. Each
+ * orientation's rank edges are computed once: they are in place in that
+ * orientation's layer and rotated into the other's, where they are file edges.
+ * Equivalent to shield_wall_dests for each orientation, at half the row work.
+ */
+static inline void shield_wall_dests_both(
+    const layer allies,
+    const layer foes,
+    const layer pawns,
+    const layer occ,
+    const layer allies_r,
+    const layer foes_r,
+    const layer pawns_r,
+    const layer occ_r,
+    layer *dests,
+    layer *dests_r) {
+  const layer ranks = rank_edge_shield_wall_dests(allies, foes, pawns, occ);
+  const layer files =
+      rank_edge_shield_wall_dests(allies_r, foes_r, pawns_r, occ_r);
+  layer d = ranks;
+  layer d_r = files;
+  if (__builtin_expect((files._[0] | files._[1]) != 0, 0)) {
+    d = LAYER_OR(d, rotate_squares(files, rotate_left));
   }
+  if (__builtin_expect((ranks._[0] | ranks._[1]) != 0, 0)) {
+    d_r = LAYER_OR(d_r, rotate_squares(ranks, rotate_right));
+  }
+  *dests = d;
+  *dests_r = d_r;
+}
 
-  // limit to open squares at the edge.
-  triggers = LAYER_AND(triggers, open);
-  triggers = LAYER_AND(triggers, EDGES);
+static inline layer black_capture_allies(layer black, const board *b) {
+  layer allies = LAYER_OR(black, corners);
+  if (!CHECK_INDEX(b->king, 60)) {
+    allies = LAYER_OR(allies, throne);
+  }
+  return allies;
+}
 
-  return triggers;
+static inline layer white_capture_allies(layer white, layer king) {
+  return LAYER_OR(LAYER_OR(LAYER_OR(white, king), corners), throne);
 }
 
 layer black_capture_destinations(const board *b) {
   layer occ = board_occ(*b);
-  layer allies = LAYER_OR(b->black, corners);
-  if (!CHECK_INDEX(b->king, 60)) {
-    allies = LAYER_OR(allies, throne);
-  }
+  layer allies = black_capture_allies(b->black, b);
   return LAYER_OR(
       simple_capture_destinations(allies, b->white, occ),
-      gen_shield_wall_triggers(allies, LAYER_OR(b->white, b->king), occ));
+      shield_wall_dests(
+          allies,
+          LAYER_OR(b->white, b->king),
+          b->white,
+          occ,
+          black_capture_allies(b->black_r, b),
+          LAYER_OR(b->white_r, b->king_r),
+          b->white_r,
+          board_occ_r(*b),
+          rotate_left));
 }
 
 /* This includes the throne so it can be used with the king; pawns must remove
  * it before calculating destinations */
 layer white_capture_destinations(const board *b) {
   layer occ = LAYER_OR(corners, king_board_occ(*b));
-  layer allies =
-      LAYER_OR(LAYER_OR(LAYER_OR(b->white, b->king), corners), throne);
+  layer allies = white_capture_allies(b->white, b->king);
   return LAYER_OR(
       simple_capture_destinations(allies, b->black, occ),
-      gen_shield_wall_triggers(allies, b->black, occ));
+      shield_wall_dests(
+          allies,
+          b->black,
+          b->black,
+          occ,
+          white_capture_allies(b->white_r, b->king_r),
+          b->black_r,
+          b->black_r,
+          LAYER_OR(corners, king_board_occ_r(*b)),
+          rotate_left));
 }
 
 layer black_capture_destinations_r(const board *b) {
   layer occ = board_occ_r(*b);
-  layer allies = LAYER_OR(b->black_r, corners);
-  if (!CHECK_INDEX(b->king, 60)) {
-    allies = LAYER_OR(allies, throne);
-  }
+  layer allies = black_capture_allies(b->black_r, b);
   return LAYER_OR(
       simple_capture_destinations(allies, b->white_r, occ),
-      gen_shield_wall_triggers(allies, LAYER_OR(b->white_r, b->king), occ));
+      shield_wall_dests(
+          allies,
+          LAYER_OR(b->white_r, b->king_r),
+          b->white_r,
+          occ,
+          black_capture_allies(b->black, b),
+          LAYER_OR(b->white, b->king),
+          b->white,
+          board_occ(*b),
+          rotate_right));
 }
 
 /* This includes the throne so it can be used with the king; pawns must remove
  * it before calculating destinations */
 layer white_capture_destinations_r(const board *b) {
   layer occ = LAYER_OR(corners, king_board_occ_r(*b));
-  layer allies =
-      LAYER_OR(LAYER_OR(LAYER_OR(b->white_r, b->king_r), corners), throne);
+  layer allies = white_capture_allies(b->white_r, b->king_r);
   return LAYER_OR(
       simple_capture_destinations(allies, b->black_r, occ),
-      gen_shield_wall_triggers(allies, b->black_r, occ));
+      shield_wall_dests(
+          allies,
+          b->black_r,
+          b->black_r,
+          occ,
+          white_capture_allies(b->white, b->king),
+          b->black,
+          b->black,
+          LAYER_OR(corners, king_board_occ(*b)),
+          rotate_right));
+}
+
+/* black_capture_destinations and black_capture_destinations_r in one call,
+ * sharing the occupancy and shield-wall row work between the orientations. */
+void black_capture_destinations_both(
+    const board *b,
+    layer *dests,
+    layer *dests_r) {
+  const layer occ = board_occ(*b);
+  const layer occ_r = board_occ_r(*b);
+  const layer allies = black_capture_allies(b->black, b);
+  const layer allies_r = black_capture_allies(b->black_r, b);
+  layer walls, walls_r;
+  shield_wall_dests_both(
+      allies,
+      LAYER_OR(b->white, b->king),
+      b->white,
+      occ,
+      allies_r,
+      LAYER_OR(b->white_r, b->king_r),
+      b->white_r,
+      occ_r,
+      &walls,
+      &walls_r);
+  *dests = LAYER_OR(simple_capture_destinations(allies, b->white, occ), walls);
+  *dests_r = LAYER_OR(
+      simple_capture_destinations(allies_r, b->white_r, occ_r),
+      walls_r);
+}
+
+/* white_capture_destinations and white_capture_destinations_r in one call,
+ * sharing the occupancy and shield-wall row work between the orientations.
+ * Like those, this includes the throne so it can be used with the king; pawns
+ * must remove it before calculating destinations */
+void white_capture_destinations_both(
+    const board *b,
+    layer *dests,
+    layer *dests_r) {
+  const layer occ = LAYER_OR(corners, king_board_occ(*b));
+  const layer occ_r = LAYER_OR(corners, king_board_occ_r(*b));
+  const layer allies = white_capture_allies(b->white, b->king);
+  const layer allies_r = white_capture_allies(b->white_r, b->king_r);
+  layer walls, walls_r;
+  shield_wall_dests_both(
+      allies,
+      b->black,
+      b->black,
+      occ,
+      allies_r,
+      b->black_r,
+      b->black_r,
+      occ_r,
+      &walls,
+      &walls_r);
+  *dests = LAYER_OR(simple_capture_destinations(allies, b->black, occ), walls);
+  *dests_r = LAYER_OR(
+      simple_capture_destinations(allies_r, b->black_r, occ_r),
+      walls_r);
 }
 
 //******************************************************************************
