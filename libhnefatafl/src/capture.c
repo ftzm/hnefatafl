@@ -203,7 +203,7 @@ layer simple_capture_destinations(
        (north._[1] | south._[1] | east._[1] | west._[1]) & (~occ._[1])}};
 }
 
-#define RANK_0_BITS 0x7FFULL           // rank 0: word 0, bits 0-10
+#define RANK_0_BITS 0x7FFULL          // rank 0: word 0, bits 0-10
 #define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
 
 /* Shield-wall capture squares on one edge row: the empty squares where a
@@ -262,13 +262,14 @@ static u64 edge_row_shield_wall_dests(
   return dests & row & ~occ;
 }
 
-#define RANK_0_BITS 0x7FFULL           // rank 0: word 0, bits 0-10
+#define RANK_0_BITS 0x7FFULL          // rank 0: word 0, bits 0-10
 #define RANK_10_BITS (0x7FFULL << 46) // rank 10: word 1, bits 46-56
 
-/* Shield-wall capture squares on ranks 0 and 10 (see edge_row_shield_wall_dests).
- * Rank 0 lies wholly in word 0 and rank 10 in word 1, so each row is single-word
- * work. The file edges are ranks 0 and 10 of the rotated board, so callers run
- * this on both boards and rotate the (sparse) result of the other one across. */
+/* Shield-wall capture squares on ranks 0 and 10 (see
+ * edge_row_shield_wall_dests). Rank 0 lies wholly in word 0 and rank 10 in word
+ * 1, so each row is single-word work. The file edges are ranks 0 and 10 of the
+ * rotated board, so callers run this on both boards and rotate the (sparse)
+ * result of the other one across. */
 static inline layer rank_edge_shield_wall_dests(
     const layer allies,
     const layer foes,
@@ -279,11 +280,19 @@ static inline layer rank_edge_shield_wall_dests(
   layer dests = EMPTY_LAYER;
   if (__builtin_expect(backed0 != 0, 0)) {
     dests._[0] = edge_row_shield_wall_dests(
-        backed0, pawns._[0], allies._[0], occ._[0], RANK_0_BITS);
+        backed0,
+        pawns._[0],
+        allies._[0],
+        occ._[0],
+        RANK_0_BITS);
   }
   if (__builtin_expect(backed10 != 0, 0)) {
     dests._[1] = edge_row_shield_wall_dests(
-        backed10, pawns._[1], allies._[1], occ._[1], RANK_10_BITS);
+        backed10,
+        pawns._[1],
+        allies._[1],
+        occ._[1],
+        RANK_10_BITS);
   }
   return dests;
 }
@@ -312,7 +321,10 @@ static inline layer shield_wall_dests(
       rank_edge_shield_wall_dests(allies, foes, pawns, occ),
       rotate_squares(
           rank_edge_shield_wall_dests(
-              allies_other, foes_other, pawns_other, occ_other),
+              allies_other,
+              foes_other,
+              pawns_other,
+              occ_other),
           to_this));
 }
 

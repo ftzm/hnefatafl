@@ -785,8 +785,11 @@ static bool ref_on(layer l, int r, int f) {
  * a shield wall: a run of wall foes along the edge, each backed by an ally on
  * the inner square, closed at the far end by an ally (allies include the
  * corners), and holding at least one capturable (simple) foe. */
-static layer ref_capture_destinations(layer allies, layer simple_foes,
-                                      layer wall_foes, layer occ) {
+static layer ref_capture_destinations(
+    layer allies,
+    layer simple_foes,
+    layer wall_foes,
+    layer occ) {
   static const int dr[4] = {1, -1, 0, 0}, df[4] = {0, 0, 1, -1};
   layer out = EMPTY_LAYER;
   for (int r = 0; r < 11; r++) {
@@ -843,18 +846,27 @@ static u64 ref_rand(void) {
 static int ref_square(void) {
   int r = ref_rand() % 11, f = ref_rand() % 11;
   switch (ref_rand() % 4) {
-  case 0: r = (ref_rand() & 1) ? 0 : 10; break;
-  case 1: f = (ref_rand() & 1) ? 0 : 10; break;
-  case 2: r = (ref_rand() & 1) ? 1 : 9; break;
-  default: break;
+  case 0:
+    r = (ref_rand() & 1) ? 0 : 10;
+    break;
+  case 1:
+    f = (ref_rand() & 1) ? 0 : 10;
+    break;
+  case 2:
+    r = (ref_rand() & 1) ? 1 : 9;
+    break;
+  default:
+    break;
   }
   return r * 11 + f;
 }
 
 static bool ref_free(const board *b, int i) {
-  return !(CHECK_INDEX(b->black, i) || CHECK_INDEX(b->white, i)
-           || CHECK_INDEX(b->king, i))
-         && i != 0 && i != 10 && i != 110 && i != 120;
+  const bool corner = i == 0 || i == 10 || i == 110 || i == 120;
+  return !corner
+         && !CHECK_INDEX(b->black, i)
+         && !CHECK_INDEX(b->white, i)
+         && !CHECK_INDEX(b->king, i);
 }
 
 TEST test_capture_destinations_match_reference(void) {
@@ -883,19 +895,27 @@ TEST test_capture_destinations_match_reference(void) {
     if (!CHECK_INDEX(b.king, 60))
       black_allies = LAYER_OR(black_allies, throne);
     layer black_expected = ref_capture_destinations(
-        black_allies, b.white, LAYER_OR(b.white, b.king), board_occ(b));
+        black_allies,
+        b.white,
+        LAYER_OR(b.white, b.king),
+        board_occ(b));
     layer white_allies =
         LAYER_OR(LAYER_OR(LAYER_OR(b.white, b.king), corners), throne);
     layer white_expected = ref_capture_destinations(
-        white_allies, b.black, b.black, LAYER_OR(corners, king_board_occ(b)));
+        white_allies,
+        b.black,
+        b.black,
+        LAYER_OR(corners, king_board_occ(b)));
 
-    ASSERT(LAYERS_EQUAL(board_bits(black_capture_destinations(&b)),
-                        black_expected));
+    ASSERT(LAYERS_EQUAL(
+        board_bits(black_capture_destinations(&b)),
+        black_expected));
     ASSERT(LAYERS_EQUAL(
         board_bits(black_capture_destinations_r(&b)),
         rotate_layer_right(black_expected)));
-    ASSERT(LAYERS_EQUAL(board_bits(white_capture_destinations(&b)),
-                        white_expected));
+    ASSERT(LAYERS_EQUAL(
+        board_bits(white_capture_destinations(&b)),
+        white_expected));
     ASSERT(LAYERS_EQUAL(
         board_bits(white_capture_destinations_r(&b)),
         rotate_layer_right(white_expected)));
