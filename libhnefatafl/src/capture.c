@@ -306,7 +306,9 @@ static inline layer rotate_squares(layer l, const u8 table[121]) {
 
 /* All shield-wall capture squares in the orientation of (allies, foes, pawns,
  * occ): its own rank edges plus the other orientation's rank edges (this
- * orientation's file edges) rotated across with `to_this`. */
+ * orientation's file edges) rotated across with `to_this`. The rotation runs
+ * only when the other orientation has a destination, which is rare; the
+ * explicit guard also keeps it off the callers' common path. */
 static inline layer shield_wall_dests(
     const layer allies,
     const layer foes,
@@ -317,15 +319,16 @@ static inline layer shield_wall_dests(
     const layer pawns_other,
     const layer occ_other,
     const u8 to_this[121]) {
-  return LAYER_OR(
-      rank_edge_shield_wall_dests(allies, foes, pawns, occ),
-      rotate_squares(
-          rank_edge_shield_wall_dests(
-              allies_other,
-              foes_other,
-              pawns_other,
-              occ_other),
-          to_this));
+  layer dests = rank_edge_shield_wall_dests(allies, foes, pawns, occ);
+  const layer other = rank_edge_shield_wall_dests(
+      allies_other,
+      foes_other,
+      pawns_other,
+      occ_other);
+  if (__builtin_expect((other._[0] | other._[1]) != 0, 0)) {
+    dests = LAYER_OR(dests, rotate_squares(other, to_this));
+  }
+  return dests;
 }
 
 static inline layer black_capture_allies(layer black, const board *b) {
