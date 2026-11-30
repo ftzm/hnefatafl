@@ -25,9 +25,9 @@
 
 struct generator_comparison {
   board b;
-  move extra_moves[335];
+  move extra_moves[MAX_MOVES];
   int extra_count;
-  move missing_moves[335];
+  move missing_moves[MAX_MOVES];
   int missing_count;
 };
 
@@ -44,9 +44,9 @@ move_generator_cb(struct theft *t, void *env, void **instance) {
   layer targets_r = LAYER_NEG(LAYER_OR(throne_mask, board_occ_r(b)));
 
   // Get moves using existing function
-  layer ls[335];
-  layer ls_r[335];
-  move reference_moves[335];
+  layer ls[MAX_MOVES];
+  layer ls_r[MAX_MOVES];
+  move reference_moves[MAX_MOVES];
   int reference_total = 0;
   moves_to(
       targets,
@@ -61,7 +61,7 @@ move_generator_cb(struct theft *t, void *env, void **instance) {
       &reference_total);
 
   // Get moves using generator
-  move generator_moves[335];
+  move generator_moves[MAX_MOVES];
   int generator_total = 0;
   move_generator gen;
   init_move_generator(
@@ -213,9 +213,9 @@ king_move_generator_cb(struct theft *t, void *env, void **instance) {
   layer targets_r = king_destinations_r(b);
 
   // Get moves using existing moves_to_king_impl function
-  layer ls[335];
-  layer ls_r[335];
-  move reference_moves[335];
+  layer ls[MAX_MOVES];
+  layer ls_r[MAX_MOVES];
+  move reference_moves[MAX_MOVES];
   int reference_total = 0;
   moves_to_king_impl(
       targets,
@@ -230,7 +230,7 @@ king_move_generator_cb(struct theft *t, void *env, void **instance) {
       &reference_total);
 
   // Get moves using king generator
-  move generator_moves[335];
+  move generator_moves[MAX_MOVES];
   int generator_total = 0;
   move_generator gen;
   init_move_generator_king(
